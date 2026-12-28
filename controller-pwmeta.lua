@@ -152,7 +152,7 @@ function page_status()
 	row("mihomo 进程", pid ~= "" and ("运行中 PID " .. pid) or "<b style='color:red'>未运行</b>（须保持接管已关，否则透明规则落空断网）")
 	local ver = api("GET", "/version", nil, 4)
 	row("内核版本", ver and esc(ver.version or "?") .. (ver.meta and " (Meta)" or "") or "API 无响应")
-	row("开机自启", yesno(luci.util.trim(luci.util.exec("test -x /etc/rc.d/S99mihomo && echo 1") or "") == "1", "已启用", "未启用"))
+	row("开机自启", yesno(luci.util.trim(luci.util.exec("/etc/init.d/mihomo enabled && echo 1") or "") == "1", "已启用", "未启用"))
 	local cnt = tonumber(luci.util.trim(luci.util.exec("iptables -t nat -S PREROUTING 2>/dev/null | grep -c 'to-ports 7892\\|:7874'") or "0")) or 0
 	row("透明接管 (br-lan)", yesno(cnt >= 3, "<b style='color:green'>已开启</b>（劫持规则 " .. cnt .. " 条在位）", "未开启（全网纯直连）"))
 	local fakeip = luci.util.trim(luci.util.exec("awk '/fake-ip-range/{print $2}' " .. cfgfile .. " 2>/dev/null") or "")
@@ -483,6 +483,16 @@ function page_ops()
 	local parts = {}
 	parts[#parts+1] = "<table>"
 	local function row(k, v) parts[#parts+1] = "<tr><td class='k'>" .. k .. "</td><td>" .. v .. "</td></tr>" end
+	local function badge(on, ontxt, offtxt, offcolor)
+		return on and ("<b style='color:green'>" .. ontxt .. "</b>") or ("<b style='color:" .. (offcolor or "#b60") .. "'>" .. offtxt .. "</b>")
+	end
+	local opid = luci.util.trim(luci.util.exec("pgrep -f '[m]ihomo -d' | head -1") or "")
+	local ocnt = tonumber(luci.util.trim(luci.util.exec("iptables -t nat -S PREROUTING 2>/dev/null | grep -c 'to-ports 7892\\|:7874'") or "0")) or 0
+	local oman = luci.util.trim(luci.util.exec("test -f /tmp/pwmeta-wd.manual && echo 1") or "") == "1"
+	row("当前状态", badge(opid ~= "", "内核运行中", "内核未运行") .. " ｜ " ..
+		badge(ocnt >= 3, "全屋接管已开（" .. ocnt .. " 条规则）", "接管已关·纯直连", "#888") .. " ｜ " ..
+		badge(not oman, "看门狗正常", "看门狗免战中（应急暂停）", "#888") ..
+		" <button type='button' onclick='location.reload()' style='font-size:12px'>刷新状态</button>")
 	row("更新订阅", "<button type='button' onclick=\"postact({op:'sub'})\">拉取全部订阅源</button> <span class='k'>约2-5s，节点集变化后 urltest 自动重选</span>")
 	row("配置热加载", "<button type='button' onclick=\"postact({op:'reload'})\">PUT /configs</button> <span class='k'>改完 config.yaml 生效用；12-28 实测零瞬断（rules/组/订阅源变更即时生效，仅端口/allow-lan 等监听参数须走重启）</span>")
 	row("重启 mihomo", "<button type='button' onclick=\"postact({op:'restart'})\">重启内核</button> <span class='k'>2-3s 瞬断；监听级参数(端口/allow-lan)只能走这里，热加载不重建监听</span>")
