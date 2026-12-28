@@ -16,6 +16,9 @@
 | `pwmeta-lan.sh` | `/root/pwmeta-lan.sh` | 接管开关：80/443 REDIRECT→7892、53 DNAT→7874、QUIC DROP；`on/off` 幂等可全还原 |
 | `pwmeta-wd.sh` | `/root/pwmeta-wd.sh` | 看门狗（cron */2 + flock）：3 败重启内核 → 6 败撤接管回纯直连 → 2 好自动恢复；面板"应急暂停"立免战牌 |
 | `dl-zb.sh` | `/root/dl-zb.sh` | 下载 zashboard 到 `/etc/mihomo/ui` 作 external-ui |
+| `pwmeta-hc.sh` | 一次性 | 加固：9090 防火墙限源 + dnsmasq 不监听 WAN + 注册每日备份 cron（幂等） |
+| `pwmeta-bk.sh` | `/root/pwmeta-bk.sh` | 每日 3:17 备份 config/providers/面板/脚本，gzip 轮转保留 7 份，自证文件数 |
+| `geo-edit.sh` | 一次性 | 瘦身：GEOIP→IP-CIDR 私域显式清单后删 geoip.metadb（省 8.2MB；勿把 fake-ip 段列入） |
 | `fix-cfg.sh` / `site-init.sh` | 一次性 | 订阅 exclude-filter/健康检查关闭；站点槽位初始化（历史参考，可跳过） |
 | `slot-test.lua` | 测试用 | 槽位增删逻辑干跑脚本 |
 
@@ -32,7 +35,7 @@ proxy-groups:
   pwautog:   { type: url-test, use: [订阅A, 订阅B] }   # 兜底自动组
   pwsite_N:  { type: select,   use: [...] }            # 站点槽位（数量动态）
 rules:
-  - GEOIP/私域直连…
+  - IP-CIDR 私域直连清单…   # GEOIP 已由 geo-edit.sh 替换，geoip.metadb 可删
   # BEGIN pwsite_N          ← 面板"站点绑定"页维护的内联域名块
   - DOMAIN-SUFFIX,x.com,pwsite_N
   # END pwsite_N
