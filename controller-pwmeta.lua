@@ -211,8 +211,14 @@ function page_proxies()
 					"<button type='button' onclick=\"psel('" .. sid .. "','" .. jsq(n) .. "')\">切换</button> "
 			end
 			form = form .. "<button type='button' onclick=\"postact({op:'delay',group:'" .. jsq(n) .. "'})\">测速</button>"
+			local badge = ""
+			if v.type == "URLTest" or v.type == "Fallback" or v.type == "LoadBalance" then
+				badge = (v.fixed and v.fixed ~= "") and
+					" <b style='color:#c60'>📌已钉选</b> <button type='button' style='font-size:11px' onclick=\"postact({op:'delay',group:'" .. jsq(n) .. "'})\">解钉(测速择优)</button>" or
+					" <b style='color:green'>自动择优</b>"
+			end
 			parts[#parts+1] = "<tr><td>" .. esc(n) .. "</td><td>" .. esc(v.type) .. "</td><td>" ..
-				esc(v.now or "-") .. "</td><td>" .. form .. "</td></tr>"
+				esc(v.now or "-") .. badge .. "</td><td>" .. form .. "</td></tr>"
 		end
 	else
 		parts[#parts+1] = "<tr><td colspan='4'>API 无响应（内核未跑或 secret 不匹配）</td></tr>"
