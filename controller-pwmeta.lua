@@ -1,0 +1,776 @@
+module("luci.controller.pwmeta", package.seeall)
+
+-- pwmeta: mihomo 轻量管理页（状态/节点组/操作/日志），后端全走 9090 API + /root/pwmeta-lan.sh
+-- 铁律：本文件改动必须开页实测（loadfile 过 ≠ 页面不 500，pwmaster M7 事故）
+
+local cfgfile = "/etc/mihomo/config.yaml"
+local lan = "/root/pwmeta-lan.sh"
+local _json
+local function cjson()
+	if not _json then
+		local ok, m = pcall(require, "cjson")
+		if ok then _json = m end
+	end
+	return _json
+end
+
+local _secret
+local function secret()
+	if not _secret then
+		local s = luci.util.trim(luci.util.exec("awk -F'\"' '/^secret:/{print $2}' " .. cfgfile .. " 2>/dev/null") or "")
+		if s == "" then
+			s = luci.util.trim(luci.util.exec("awk '/^secret:/{print $2}' " .. cfgfile .. " 2>/dev/null") or "")
+		end
+		if s == "" then s = "SET-YOUR-SECRET-IN-CONFIG" end
+		_secret = s
+	end
+	return _secret
+end
+
+-- 拼进 shell 命令的标识符清洗：去引号/分号/管道/反引号/美元/尖括号/反斜杠/空字节
+local function safe(s)
+	s = tostring(s or "")
+	s = s:gsub("[%z'\";&|`$<>\\]", "")
+	s = s:gsub("%.%.", "")
+	return s
+end
+
+local function esc(s)
+	return ((s or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"):gsub("'", "&#39;"))
+end
+
+-- JSON 字符串值转义(先清杂控制符,再转 \ 与 ", 最后换行类转 \\n)
+local function jstr(s)
+	s = tostring(s or "")
+	s = s:gsub("[%z\1-\8\11\14-\31]", "")
+	s = s:gsub("\\", "\\\\"):gsub('"', '\\"')
+	s = s:gsub("\10", "\\n"):gsub("\13", "\\r"):gsub("\9", "\\t")
+	return s
+end
+
+-- 双引号 HTML 属性内的 JS 单引号字符串上下文
+local function jsq(s)
+	s = tostring(s or "")
+	s = s:gsub("\\", "\\\\"):gsub("'", "\\'"):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+	return s
+end
+
+local function token()
+	local t = nixio.fs.readfile("/tmp/pwmeta.token")
+	if not t or #t < 8 then
+		t = ""
+		local f = io.open("/dev/urandom", "rb")
+		if f then
+			t = (f:read(12):gsub(".", function(c) return string.format("%02x", c:byte()) end))
+			f:close()
+		end
+		if t == "" then t = tostring(os.time()) end
+		nixio.fs.writefile("/tmp/pwmeta.token", t)
+	end
+	return t
+end
+
+-- 返回 decoded, raw
+local function api(method, path, data, mto)
+	local cmd = "curl -s -m " .. (mto or 8) .. " -X " .. method ..
+		" -H 'Authorization: Bearer " .. safe(secret()) .. "'"
+	if data then
+		cmd = cmd .. " --data-binary '" .. data:gsub("'", "'\\''") .. "'"
+	end
+	-- URL 必须单引号包:& 在 shell 里是命令分隔符(delay 查询带 &url=)
+	cmd = cmd .. " 'http://127.0.0.1:9090" .. path .. "' 2>/dev/null"
+	local out = luci.util.exec(cmd) or ""
+	local cj = cjson()
+	if cj then
+		local ok, v = pcall(cj.decode, out)
+		if ok then return v, out end
+	end
+	return nil, out
+end
+
+-- 只要 HTTP 状态码(mihomo v1.19 写接口一律 PUT 且成功回 204 空 body,POST 全 405)
+local function apic(method, path, data, mto)
+	local cmd = "curl -s -o /dev/null -w '%{http_code}' -m " .. (mto or 10) ..
+		" -X " .. method .. " -H 'Authorization: Bearer " .. safe(secret()) .. "'"
+	if data then
+		cmd = cmd .. " --data-binary '" .. data:gsub("'", "'\\''") .. "'"
+	end
+	cmd = cmd .. " 'http://127.0.0.1:9090" .. path .. "' 2>/dev/null"
+	return luci.util.trim(luci.util.exec(cmd) or "")
+end
+
+local function providers()
+	local list = {}
+	local out = luci.util.exec("awk '/^proxy-providers:/{f=1;next} f && /^[^ ]/{f=0} f && /^  [A-Za-z0-9_-]+:$/{gsub(/[ \":]/,\"\",$1); print $1}' " .. cfgfile .. " 2>/dev/null") or ""
+	for n in out:gmatch("%S+") do list[#list+1] = n end
+	return list
+end
+
+local function page(title, body)
+	-- 勿用 key=token: viewns 内置同名(CSRF authtoken)会盖掉 scope
+	luci.template.render("pwmeta/page", { title = title, body = body, pwm_tk = token() })
+end
+
+function index()
+	if not nixio.fs.access(cfgfile) then return end
+	local e
+	e = entry({"admin", "services", "pwmeta"}, alias("admin", "services", "pwmeta", "status"), "Mihomo", 85)
+	e.dependent = true
+	e.title = "Mihomo 代理"
+	entry({"admin", "services", "pwmeta", "status"}, call("page_status"), "状态", 10).leaf = true
+	entry({"admin", "services", "pwmeta", "proxies"}, call("page_proxies"), "节点组", 20).leaf = true
+	entry({"admin", "services", "pwmeta", "sites"}, call("page_sites"), "站点绑定", 25).leaf = true
+	entry({"admin", "services", "pwmeta", "ops"}, call("page_ops"), "操作", 30).leaf = true
+	entry({"admin", "services", "pwmeta", "log"}, call("page_log"), "日志", 40).leaf = true
+	entry({"admin", "services", "pwmeta", "panel"}, call("page_panel"), "高级面板", 50).leaf = true
+	entry({"admin", "services", "pwmeta", "act"}, call("act"), nil).leaf = true
+end
+
+function page_panel()
+	local http = require "luci.http"
+	local host = (http.getenv("HTTP_HOST") or "192.168.11.1"):match("^[^:]+") or "192.168.11.1"
+	local api = "http://" .. host .. ":9090"
+	local url = api .. "/ui/?api=" .. api .. "&secret=" .. safe(secret())
+	local parts = {}
+	parts[#parts+1] = "<p><a href='" .. url .. "' target='_blank'><b>&raquo; 打开 zashboard 高级面板（新窗口，API/secret 已自动带入）</b></a></p>"
+	parts[#parts+1] = "<table>"
+	parts[#parts+1] = "<tr><td class='k'>API 地址</td><td>" .. esc(api) .. "</td></tr>"
+	parts[#parts+1] = "<tr><td class='k'>secret</td><td>" .. esc(secret()) .. "</td></tr>"
+	parts[#parts+1] = "</table>"
+	parts[#parts+1] = "<p class='k'>面板由 mihomo external-ui 原生托管（/etc/mihomo/ui，页面在 http 下即用）。若自动带入失效，在面板设置里手填上面两项。"
+		.. "更新面板：跑 /root/dl-zb.sh 后刷新即可，无需重启内核。</p>"
+	page("高级面板", table.concat(parts))
+end
+
+local function yesno(b, y, n) return b and y or n end
+
+function page_status()
+	local parts = {}
+	local function row(k, v) parts[#parts+1] = "<tr><td class='k'>" .. k .. "</td><td>" .. v .. "</td></tr>" end
+	parts[#parts+1] = "<table>"
+	local pid = luci.util.trim(luci.util.exec("pgrep -f '[m]ihomo -d' | head -1") or "")
+	row("mihomo 进程", pid ~= "" and ("运行中 PID " .. pid) or "<b style='color:red'>未运行</b>（须保持接管已关，否则透明规则落空断网）")
+	local ver = api("GET", "/version", nil, 4)
+	row("内核版本", ver and esc(ver.version or "?") .. (ver.meta and " (Meta)" or "") or "API 无响应")
+	row("开机自启", yesno(luci.util.trim(luci.util.exec("test -x /etc/rc.d/S99mihomo && echo 1") or "") == "1", "已启用", "未启用"))
+	local cnt = tonumber(luci.util.trim(luci.util.exec("iptables -t nat -S PREROUTING 2>/dev/null | grep -c 'to-ports 7892\\|:7874'") or "0")) or 0
+	row("透明接管 (br-lan)", yesno(cnt >= 3, "<b style='color:green'>已开启</b>（劫持规则 " .. cnt .. " 条在位）", "未开启（全网纯直连）"))
+	local fakeip = luci.util.trim(luci.util.exec("awk '/fake-ip-range/{print $2}' " .. cfgfile .. " 2>/dev/null") or "")
+	row("fake-ip 段", esc(fakeip) .. " <span class='k'>（198.19=绕 PC 本地钩子定案，勿改回 198.18）</span>")
+	local q = api("GET", "/proxies/pwautog", nil, 4)
+	row("pwautog 当前出口", q and q.now and esc(q.now) or "组不存在/无响应")
+	for _, p in ipairs(providers()) do
+		local pp = api("GET", "/providers/proxies/" .. safe(p), nil, 4)
+		if pp and pp.proxies then
+			row("订阅 " .. esc(p), #pp.proxies .. " 节点 · 更新于 " .. esc(pp.updatedAt or "?"))
+		else
+			row("订阅 " .. esc(p), "<span style='color:red'>无响应/拉取失败</span>")
+		end
+	end
+	-- 路由器 OUTPUT 未被劫持：直连探测与经 7890 探测并行展示
+	local function exitip(xopt)
+		local o = luci.util.trim(luci.util.exec("curl -s -m 6 " .. xopt .. " https://api.ip.sb/geoip 2>/dev/null") or "")
+		local cj = cjson()
+		if cj and o ~= "" then
+			local ok, j = pcall(cj.decode, o)
+			if ok and j.ip then return esc(j.ip) .. " (" .. esc(j.country_code or j.country or "") .. ")" end
+		end
+		return "<span style='color:red'>超时/失败</span>"
+	end
+	row("本机直连出口", exitip(""))
+	row("经 mihomo 出口", exitip("-x http://127.0.0.1:7890"))
+	parts[#parts+1] = "</table>"
+	page("状态总览", table.concat(parts))
+end
+
+function page_proxies()
+	local parts = {}
+	parts[#parts+1] = "<table><tr><th>组</th><th>类型</th><th>当前节点</th><th>操作</th></tr>"
+	local d = api("GET", "/proxies", nil, 10)
+	if d and d.proxies then
+		local names = {}
+		for n, v in pairs(d.proxies) do
+			if v.all and (v.type == "Selector" or v.type == "URLTest" or v.type == "Fallback" or v.type == "LoadBalance") then
+				names[#names+1] = n
+			end
+		end
+		table.sort(names)
+		local i = 0
+		for _, n in ipairs(names) do
+			i = i + 1
+			local v = d.proxies[n]
+			local sid = "sel" .. i
+			local form = ""
+			if (v.type == "Selector" or v.type == "URLTest" or v.type == "Fallback") and v.all and #v.all > 0 then
+				local opts = {}
+				for _, m in ipairs(v.all) do
+					local sel = (m == v.now) and " selected" or ""
+					opts[#opts+1] = "<option value='" .. esc(m) .. "'" .. sel .. ">" .. esc(m) .. "</option>"
+				end
+				form = "<select id='" .. sid .. "'>" .. table.concat(opts) .. "</select> " ..
+					"<button type='button' onclick=\"psel('" .. sid .. "','" .. jsq(n) .. "')\">切换</button> "
+			end
+			form = form .. "<button type='button' onclick=\"postact({op:'delay',group:'" .. jsq(n) .. "'})\">测速</button>"
+			parts[#parts+1] = "<tr><td>" .. esc(n) .. "</td><td>" .. esc(v.type) .. "</td><td>" ..
+				esc(v.now or "-") .. "</td><td>" .. form .. "</td></tr>"
+		end
+	else
+		parts[#parts+1] = "<tr><td colspan='4'>API 无响应（内核未跑或 secret 不匹配）</td></tr>"
+	end
+	parts[#parts+1] = "</table><p class='k'>切节点=PUT /proxies 热切零瞬断。自动组(URLTest)手动切换=钉选冻结（实测热载后仍保持）；再点一次测速=解除钉选恢复自动择优。测速=全组并行探测（约5-10s），失联含未响应节点。</p>"
+	page("节点组", table.concat(parts))
+end
+
+-- ============ 站点绑定 + 订阅源管理 ============
+
+-- 逐组解析 use 行 -> { [组名] = {源名=true,...} }
+local function read_uses()
+	local out = {}
+	local f = io.open(cfgfile, "r")
+	if not f then return out end
+	local cur
+	for line in f:lines() do
+		local n = line:match("^  %- name: ([%w_-]+)$")
+		if n then
+			cur = n
+		elseif cur and line:match("^    use: ") then
+			local set = {}
+			for w in line:gmatch("[a-z0-9_%-]+") do
+				if w ~= "use" then set[w] = true end
+			end
+			out[cur] = set
+			cur = nil
+		end
+	end
+	f:close()
+	return out
+end
+
+local function setlist(t)
+	local names = {}
+	for w in pairs(t or {}) do names[#names+1] = w end
+	table.sort(names)
+	return table.concat(names, ", ")
+end
+
+local function setcnt(t)
+	local c = 0
+	for _ in pairs(t or {}) do c = c + 1 end
+	return c
+end
+
+-- 按组重写 use 行(lua 整行替换,免 sed 多组定位),校验+热载,失败回滚
+local function apply_uses(groups)
+	local f = io.open(cfgfile, "r")
+	if not f then return false, "配置文件不可读" end
+	local lines = {}
+	for l in f:lines() do lines[#lines+1] = l end
+	f:close()
+	local cur, changed, out = nil, 0, {}
+	for _, l in ipairs(lines) do
+		local n = l:match("^  %- name: ([%w_-]+)$")
+		if n then cur = n end
+		if cur and groups[cur] and l:match("^    use: ") then
+			l = "    use: [" .. setlist(groups[cur]) .. "]"
+			changed = changed + 1
+			cur = nil
+		end
+		out[#out+1] = l
+	end
+	if changed == 0 then return false, "未找到目标组的 use 行" end
+	local w = io.open(cfgfile, "w")
+	if not w then return false, "配置文件不可写" end
+	w:write(table.concat(out, "\n") .. "\n")
+	w:close()
+	return true
+end
+
+-- 现存槽位编号列表(升序)
+local function slot_list()
+	local o = luci.util.exec("grep -o '# BEGIN pwsite_[0-9][0-9]*$' " .. cfgfile ..
+		" 2>/dev/null | sed 's/.*pwsite_//'") or ""
+	local t = {}
+	for n in o:gmatch("%d+") do t[#t+1] = tonumber(n) end
+	table.sort(t)
+	return t
+end
+
+-- 任取一个现存槽位的启用源集合(站点组共享同一集合)
+local function site_uses(uses)
+	for _, i in ipairs(slot_list()) do
+		local u = uses["pwsite_" .. i]
+		if u then return u end
+	end
+	return {}
+end
+
+-- 新建槽位:组追加到 proxy-groups 尾,空规则块插到 rules: 行后
+local function slot_write(n, setS)
+	local a = {}
+	for k in pairs(setS) do a[#a+1] = k end
+	table.sort(a)
+	local out = {}
+	local gdone, rdone = false, false
+	for l in io.lines(cfgfile) do
+		if not gdone and l:match("^rules%s*:%s*$") then
+			out[#out+1] = "  - name: pwsite_" .. n
+			out[#out+1] = "    type: select"
+			out[#out+1] = "    use: [" .. table.concat(a, ", ") .. "]"
+			out[#out+1] = "    proxies:"
+			out[#out+1] = "      - DIRECT"
+			gdone = true
+		end
+		out[#out+1] = l
+		if not rdone and l:match("^rules%s*:%s*$") then
+			out[#out+1] = "  # BEGIN pwsite_" .. n
+			out[#out+1] = "  # END pwsite_" .. n
+			rdone = true
+		end
+	end
+	if not (gdone and rdone) then return false end
+	local f = io.open(cfgfile, "w")
+	if not f then return false end
+	f:write(table.concat(out, "\n") .. "\n")
+	f:close()
+	return true
+end
+
+-- 删除槽位:组块 + BEGIN/END 块(含块内域名)
+local function slot_del_write(n)
+	local gname = "  - name: pwsite_" .. n
+	local bname = "  # BEGIN pwsite_" .. n
+	local ename = "  # END pwsite_" .. n
+	local out = {}
+	local inG, inR = false, false
+	for l in io.lines(cfgfile) do
+		local keep = true
+		if inG then
+			if l:match("^  %-% name: ") or l:match("^%S") then
+				inG = false
+			else
+				keep = false
+			end
+		end
+		if keep then
+			if inR then
+				if l == ename then inR = false end
+				keep = false
+			elseif l == gname then
+				inG = true; keep = false
+			elseif l == bname then
+				inR = true; keep = false
+			end
+		end
+		if keep then out[#out+1] = l end
+	end
+	local f = io.open(cfgfile, "w")
+	if not f then return false end
+	f:write(table.concat(out, "\n") .. "\n")
+	f:close()
+	return true
+end
+
+-- setA=自动组启用源, setS=站点组启用源(作用于全部现存槽位)
+local function use_apply(setA, setS)
+	local sl = slot_list()
+	if setcnt(setA) == 0 or (#sl > 0 and setcnt(setS) == 0) then
+		return false, "自动组与站点组各须至少启用一个订阅源"
+	end
+	local bak = "/tmp/cfg.pre-use"
+	luci.util.exec("cp " .. cfgfile .. " " .. bak)
+	local groups = { pwautog = setA }
+	for _, i in ipairs(sl) do groups["pwsite_" .. i] = setS end
+	local ok, msg = apply_uses(groups)
+	if not ok then return false, msg end
+	local chk = luci.util.exec("mihomo -d /etc/mihomo -t 2>&1") or ""
+	if not chk:match("test is successful") then
+		luci.util.exec("cp " .. bak .. " " .. cfgfile)
+		return false, "配置校验失败已回滚"
+	end
+	local code = apic("PUT", "/configs?path=" .. cfgfile, "{}", 20)
+	if code ~= "204" and code ~= "200" then
+		luci.util.exec("cp " .. bak .. " " .. cfgfile)
+		apic("PUT", "/configs?path=" .. cfgfile, "{}", 20)
+		return false, "热加载失败 HTTP " .. code .. " 已回滚"
+	end
+	return true, "自动组[" .. setlist(setA) .. "] 站点组[" .. setlist(setS) ..
+		"] 已应用（热载零瞬断；站点原绑节点如属被停订阅会回落未绑定，需重选）"
+end
+
+-- 槽位域名列表
+local function site_domains(i)
+	local out = luci.util.exec("sed -n '/# BEGIN pwsite_" .. i .. "$/,/# END pwsite_" .. i .. "$/p' " .. cfgfile ..
+		" 2>/dev/null | sed -n 's/^  - DOMAIN-SUFFIX,\\([a-z0-9%.%-]*\\),pwsite_" .. i .. "$/\\1/p'") or ""
+	local list = {}
+	for d in out:gmatch("%S+") do list[#list+1] = d end
+	return list
+end
+
+-- 节点名 -> 订阅源
+local function nodemap()
+	local m = {}
+	for _, p in ipairs(providers()) do
+		local pp = api("GET", "/providers/proxies/" .. safe(p), nil, 6)
+		if pp and type(pp.proxies) == "table" then
+			for _, x in ipairs(pp.proxies) do
+				if type(x) == "table" and x.name then m[x.name] = p end
+			end
+		end
+	end
+	return m
+end
+
+function page_sites()
+	local parts = {}
+	local uses = read_uses()
+	local onA = uses.pwautog or {}
+	local onS = site_uses(uses)
+	-- 订阅源区
+	parts[#parts+1] = "<h3>订阅源（勾选独立：自动组=测速自动切换的候选源，站点组=站点槽位可选节点所属源；各列至少保留一个）</h3><table>"
+	parts[#parts+1] = "<tr><th>自动组</th><th>站点组</th><th>名称</th><th>节点数</th><th>更新时间</th><th></th></tr>"
+	for _, p in ipairs(providers()) do
+		local pp = api("GET", "/providers/proxies/" .. safe(p), nil, 6)
+		local cnt = pp and type(pp.proxies) == "table" and #pp.proxies or "?"
+		local ckA = onA[p] and " checked" or ""
+		local ckS = onS[p] and " checked" or ""
+		parts[#parts+1] = "<tr><td><input type='checkbox'" .. ckA .. " onclick=\"postact({op:'subtoggle',p:'" .. jsq(p) .. "',t:'A',v:this.checked?1:0})\"></td>" ..
+			"<td><input type='checkbox'" .. ckS .. " onclick=\"postact({op:'subtoggle',p:'" .. jsq(p) .. "',t:'S',v:this.checked?1:0})\"></td>" ..
+			"<td><b>" .. esc(p) .. "</b></td><td>" .. cnt .. "</td><td>" .. esc(pp and pp.updatedAt or "无数据") .. "</td>" ..
+			"<td><button type='button' onclick=\"postact({op:'subdel',p:'" .. jsq(p) .. "'})\">删除源</button></td></tr>"
+	end
+	parts[#parts+1] = "</table>"
+	parts[#parts+1] = "<p>新订阅: 名称 <input type='text' id='subn' size=10 placeholder='如 vip1'> URL <input type='text' id='subu' size=44 placeholder='https://...'> " ..
+		"<button type='button' onclick=\"psubadd()\">添加并启用</button></p>"
+	-- 站点槽位区
+	parts[#parts+1] = "<h3>站点槽位（域名走指定节点；改绑/增删均热载零瞬断）</h3>"
+	parts[#parts+1] = "<table><tr><th>槽位</th><th>出口节点（[ ]为所属订阅）</th><th>绑定域名</th></tr>"
+	local nm = nodemap()
+	for _, i in ipairs(slot_list()) do
+		local g = "pwsite_" .. i
+		local q = api("GET", "/proxies/" .. g, nil, 6)
+		local ctl = "<span style='color:red'>组不存在</span>"
+		if q and type(q.all) == "table" then
+			local opts = {}
+			for _, m2 in ipairs(q.all) do
+				local tag = (m2 == "DIRECT") and "（直连）" or (nm[m2] and (" [" .. nm[m2] .. "]") or "")
+				local sel = (m2 == q.now) and " selected" or ""
+				opts[#opts+1] = "<option value='" .. esc(m2) .. "'" .. sel .. ">" .. esc(m2 .. tag) .. "</option>"
+			end
+			local sid = "ss" .. i
+			ctl = "<select id='" .. sid .. "'>" .. table.concat(opts) .. "</select> " ..
+				"<button type='button' onclick=\"psel('" .. sid .. "','pwsite_" .. i .. "')\">绑定</button> " ..
+				"<button type='button' onclick=\"postact({op:'delay',group:'pwsite_" .. i .. "'})\">测速</button> " ..
+				"<button type='button' style='color:#a00' onclick=\"postact({op:'slot_del',v:'" .. i .. "'})\">删槽</button> " ..
+				"<br><span class='k'>当前: " .. esc(q.now or "-") .. " · 共 " .. #q.all .. " 节点</span>"
+		end
+		local rows = {}
+		for _, d in ipairs(site_domains(i)) do
+			rows[#rows+1] = "<code>" .. esc(d) .. "</code> <button type='button' onclick=\"postact({op:'site_del',v:'" .. i .. "',dom:'" .. jsq(d) .. "'})\">删</button>"
+		end
+		if #rows == 0 then rows[1] = "<span class='k'>（未绑域名）</span>" end
+		local iid = "in" .. i
+		rows[#rows+1] = "<input type='text' id='" .. iid .. "' size=20 placeholder='example.com'> " ..
+			"<button type='button' onclick=\"psite('" .. iid .. "'," .. i .. ")\">添加</button>"
+		parts[#parts+1] = "<tr><td><b>" .. g .. "</b></td><td>" .. ctl .. "</td><td>" .. table.concat(rows, "<br>") .. "</td></tr>"
+	end
+	parts[#parts+1] = "</table>"
+	parts[#parts+1] = "<p><button type='button' onclick=\"postact({op:'slot_add'})\">＋ 新增站点槽位（编号自动递增，上限20）</button></p>"
+	parts[#parts+1] = "<p class='k'>域名按 DOMAIN-SUFFIX 匹配子域；添加即写入 config rules 标记块并热加载，实测立即生效不断流。删槽会连同该槽全部已绑域名一并移除。</p>"
+	page("站点绑定", table.concat(parts))
+end
+
+function page_ops()
+	local parts = {}
+	parts[#parts+1] = "<table>"
+	local function row(k, v) parts[#parts+1] = "<tr><td class='k'>" .. k .. "</td><td>" .. v .. "</td></tr>" end
+	row("更新订阅", "<button type='button' onclick=\"postact({op:'sub'})\">拉取全部订阅源</button> <span class='k'>约2-5s，节点集变化后 urltest 自动重选</span>")
+	row("配置热加载", "<button type='button' onclick=\"postact({op:'reload'})\">PUT /configs</button> <span class='k'>改完 config.yaml 生效用；12-28 实测零瞬断（rules/组/订阅源变更即时生效，仅端口/allow-lan 等监听参数须走重启）</span>")
+	row("重启 mihomo", "<button type='button' onclick=\"postact({op:'restart'})\">重启内核</button> <span class='k'>2-3s 瞬断；监听级参数(端口/allow-lan)只能走这里，热加载不重建监听</span>")
+	row("透明接管", "<button type='button' onclick=\"postact({op:'takeover',v:'on'})\">开启全屋接管</button> " ..
+		"<button type='button' onclick=\"postact({op:'takeover',v:'off'})\">关闭回纯直连</button>")
+	row("应急暂停", "<button type='button' onclick=\"postact({op:'pause'})\">接管关+内核停（纯直连态）</button> " ..
+		"<button type='button' onclick=\"postact({op:'resume'})\">恢复内核+接管</button> <span class='k'>铁律：停内核前必先关接管，本按钮已按序封装</span>")
+	row("清理日志", "<button type='button' onclick=\"postact({op:'logclear'})\">清空 logread</button>")
+	parts[#parts+1] = "</table>"
+	page("操作", table.concat(parts))
+end
+
+function page_log()
+	local out = luci.util.exec("logread 2>/dev/null | grep ' mihomo\\[' | tail -150") or ""
+	if out == "" then out = "（无 mihomo 日志：内核未跑或 logd 已轮转）" end
+	page("日志（最近150行）", "<pre>" .. esc(out) .. "</pre><button type='button' onclick='location.reload()'>刷新</button>")
+end
+
+function act()
+	local http = require "luci.http"
+	http.prepare_content("application/json")
+	if (http.formvalue("token") or "") ~= token() then
+		http.write('{"ok":false,"err":"token 失效，刷新页面重试"}')
+		return
+	end
+	local op = http.formvalue("op") or ""
+	if op == "select" then
+		local g = safe(http.formvalue("group"))
+		local nd = tostring(http.formvalue("node") or ""):gsub("[<>&%z]", "")
+		local body
+		local cj = cjson()
+		if cj then
+			body = cj.encode({ name = nd })
+		else
+			body = '{"name":"' .. nd:gsub('["\\]', "") .. '"}'
+		end
+		local d, raw = api("PUT", "/proxies/" .. g, body, 8)
+		-- 不信任 204 空 body（curl 失败/超时同样空 body）：GET 回读 now 事后验
+		local q = api("GET", "/proxies/" .. g, nil, 6)
+		if q and q.now == nd then
+			http.write('{"ok":true,"out":"已切换 ' .. jstr(g) .. " -> " .. jstr(nd) .. '（热切零瞬断）"}')
+		else
+			http.write('{"ok":false,"err":"' .. jstr((raw or ""):sub(1, 200)) .. ' | now=' .. jstr(q and q.now or "?") .. '"}')
+		end
+	elseif op == "delay" then
+		local g = safe(http.formvalue("group"))
+		-- v1.19 注意:/proxies/{组}/delay 只测当前节点且单节点未实例化会 404;
+		-- 老接口 GET /group/{组}/delay 才是全组成员并行探测(返回 节点->ms)
+		local p = api("GET", "/proxies/" .. g, nil, 6)
+		local total = p and type(p.all) == "table" and #p.all or 0
+		local d = api("GET", "/group/" .. g .. "/delay?timeout=3000&url=http://www.gstatic.com/generate_204", nil, 60)
+		local min, max, sum, ok = nil, nil, 0, 0
+		if d then
+			for _, v in pairs(d) do
+				if type(v) == "number" and v >= 0 then
+					sum = sum + v; ok = ok + 1
+					if not min or v < min then min = v end
+					if not max or v > max then max = v end
+				end
+			end
+		end
+		if ok == 0 then
+			http.write('{"ok":false,"err":"测速无结果（组名或内核问题）"}')
+		else
+			http.write('{"ok":true,"out":"' .. jstr(g) .. '：' .. (total > ok and total or ok) ..
+				" 节点 最快 " .. min .. "ms / 最慢 " .. max ..
+				"ms / 均 " .. math.floor(sum / ok) .. "ms / 失联 " .. ((total > ok and total - ok) or 0) .. '"}')
+		end
+	elseif op == "sub" then
+		local msgs = {}
+		for _, p in ipairs(providers()) do
+			local d = api("PUT", "/providers/proxies/" .. safe(p), nil, 60)
+			msgs[#msgs+1] = p .. (d and " ok" or " FAIL")
+		end
+		if #msgs == 0 then msgs[1] = "无订阅源" end
+		http.write('{"ok":true,"out":"' .. jstr(table.concat(msgs, ", ")) .. '"}')
+	elseif op == "reload" then
+		local code = apic("PUT", "/configs?path=" .. cfgfile, "{}", 15)
+		http.write(yesno(code == "204" or code == "200",
+			'{"ok":true,"out":"已热加载（12-28 实测零瞬断，rules/组结构变更即时生效）"}',
+			'{"ok":false,"err":"PUT /configs 返回 HTTP ' .. jstr(code) .. '"}'))
+	elseif op == "restart" then
+		luci.util.exec("nohup sh -c 'sleep 1; /etc/init.d/mihomo restart' >/dev/null 2>&1 &")
+		http.write('{"ok":true,"out":"重启已排程（2-3s瞬断，procd 拉起）"}')
+	elseif op == "takeover" then
+		local v = http.formvalue("v") == "on" and "on" or "off"
+		local out = luci.util.exec("rm -f /tmp/pwmeta-wd.manual; sh " .. lan .. " " .. v .. " 2>&1; conntrack -F 2>/dev/null") or ""
+		http.write('{"ok":true,"out":"' .. jstr(out) .. '"}')
+	elseif op == "pause" then
+		-- 先立看门狗免战牌，再按铁律 off->stop（否则 wd 会把"应急暂停"判成故障拉活）
+		local out = luci.util.exec("echo 1 > /tmp/pwmeta-wd.manual; sh " .. lan .. " off 2>&1; conntrack -F 2>&1; /etc/init.d/mihomo stop 2>&1") or ""
+		http.write('{"ok":true,"out":"已回纯直连+内核停（看门狗已挂起）：' .. jstr(out) .. '"}')
+	elseif op == "resume" then
+		luci.util.exec("/etc/init.d/mihomo start 2>&1; sleep 3; sh " .. lan .. " on >/dev/null 2>&1; conntrack -F 2>/dev/null; rm -f /tmp/pwmeta-wd.manual")
+		http.write('{"ok":true,"out":"内核已拉起+接管开启（看门狗恢复）"}')
+	elseif op == "logclear" then
+		luci.util.exec("logread -c 2>/dev/null")
+		http.write('{"ok":true,"out":"logread 已清（全系统，不止 mihomo）"}')
+	elseif op == "subtoggle" then
+		local p = safe(http.formvalue("p"))
+		local uses = read_uses()
+		local setA = uses.pwautog or {}
+		local setS = site_uses(uses)
+		local set = http.formvalue("t") == "A" and setA or setS
+		local col = set == setA and "自动组" or "站点组"
+		local err = nil
+		if http.formvalue("v") == "1" then
+			set[p] = true
+		elseif not set[p] then
+			err = "该源在" .. col .. "本就未启用"
+		elseif setcnt(set) <= 1 then
+			err = col .. "至少保留一个启用源"
+		else
+			set[p] = nil
+		end
+		if err then
+			http.write('{"ok":false,"err":"' .. jstr(err) .. '"}')
+		else
+			local okm, msg = use_apply(setA, setS)
+			http.write('{"ok":' .. yesno(okm, "true", "false") .. ',"out":"' .. jstr(msg) .. '"}')
+		end
+	elseif op == "subadd" then
+		local name = tostring(http.formvalue("name") or ""):gsub("[^A-Za-z0-9_%-]", "")
+		local url = tostring(http.formvalue("url") or ""):gsub("[^%w%p]", ""):gsub("[\"'\\%z]", "")
+		if #name < 2 or #name > 20 then
+			http.write('{"ok":false,"err":"名称须2-20位字母数字_-"}')
+		elseif not url:match("^https?://[%w%.:%-]+") then
+			http.write('{"ok":false,"err":"URL 须 http(s):// 开头"}')
+		elseif luci.util.trim(luci.util.exec("grep -c '^  " .. name .. ":$' " .. cfgfile) or "0") ~= "0" then
+			http.write('{"ok":false,"err":"名称已存在"}')
+		else
+			local bak = "/tmp/cfg.pre-subadd"
+			luci.util.exec("cp " .. cfgfile .. " " .. bak)
+			-- BusyBox sed 的 a 不支持多行:用 lua 直接写文件插到 proxy-providers: 行后
+			local sec = table.concat({
+				"  ", name, ":\n",
+				"    type: http\n",
+				"    url: ", url, "\n",
+				"    interval: 86400\n",
+				'    exclude-filter: "', "续费|更新订阅|^剩余|^", name, '$"\n',
+				"    path: ./providers/", name, ".yaml\n",
+				"    health-check:\n",
+				"      enable: false\n",
+				"      url: https://www.gstatic.com/generate_204\n",
+				"      interval: 300\n",
+				"      lazy: false\n" })
+			local f = io.open(cfgfile, "r")
+			local lines = f and f:read("*a") or ""
+			if f then f:close() end
+			local pos = lines:find("proxy-providers:\n", 1, true)
+			if pos then
+				f = io.open(cfgfile, "w")
+				if f then
+					f:write(lines:sub(1, pos), sec, lines:sub(pos + 1))
+					f:close()
+				end
+			end
+			local chk = luci.util.exec("mihomo -d /etc/mihomo -t 2>&1") or ""
+			if not chk:match("test is successful") then
+				luci.util.exec("cp " .. bak .. " " .. cfgfile)
+				http.write('{"ok":false,"err":"写入后校验失败已回滚（检查URL格式）"}')
+			else
+				local uses = read_uses()
+				local setA = uses.pwautog or {}
+				local setS = site_uses(uses)
+				setA[name] = true
+				setS[name] = true
+				local okm, msg = use_apply(setA, setS)
+				if okm then
+					apic("PUT", "/providers/proxies/" .. name, nil, 30)
+					http.write('{"ok":true,"out":"已添加 ' .. jstr(name) .. ' 并拉取。' .. jstr(msg) .. '"}')
+				else
+					http.write('{"ok":true,"out":"源已加入配置，但启用失败: ' .. jstr(msg) .. '"}')
+				end
+			end
+		end
+	elseif op == "subdel" then
+		local p = safe(http.formvalue("p"))
+		if luci.util.trim(luci.util.exec("grep -c '^  " .. p .. ":$' " .. cfgfile) or "0") == "0" then
+			http.write('{"ok":false,"err":"源不存在"}')
+		else
+			local bak = "/tmp/cfg.pre-subdel"
+			luci.util.exec("cp " .. cfgfile .. " " .. bak)
+			-- 删 provider 段(key行起,至下一2空格缩进key)
+			luci.util.exec("awk -v n='" .. p .. "' '$0==\"  \"n\":\"{skip=1;next} skip && /^  [A-Za-z0-9_%-]+:$/{skip=0} skip && /^proxy-groups:|^rules:/{skip=0} skip{next} {print}' " .. cfgfile .. " > /tmp/cfg.tmp && mv /tmp/cfg.tmp " .. cfgfile)
+			local uses = read_uses()
+			local setA = uses.pwautog or {}
+			local setS = site_uses(uses)
+			setA[p] = nil
+			setS[p] = nil
+			local okm, msg = use_apply(setA, setS)
+			if okm then
+				luci.util.exec("rm -f /etc/mihomo/providers/" .. p .. ".yaml")
+				http.write('{"ok":true,"out":"已删除源 ' .. jstr(p) .. '。' .. jstr(msg) .. '"}')
+			else
+				luci.util.exec("cp " .. bak .. " " .. cfgfile)
+				apic("PUT", "/configs?path=" .. cfgfile, "{}", 20)
+				http.write('{"ok":false,"err":"删除后启用失败已整体回滚: ' .. jstr(msg) .. '"}')
+			end
+		end
+	elseif op == "site_add" then
+		local i = tonumber(http.formvalue("v")) or 0
+		local dom = tostring(http.formvalue("dom") or ""):lower():gsub("[^a-z0-9%.%-]", ""):gsub("^[%.]+", ""):gsub("[%.]+$", "")
+		if i < 1 or i > 20 or i ~= math.floor(i) then
+			http.write('{"ok":false,"err":"槽位号须1-20整数"}')
+		elseif luci.util.trim(luci.util.exec("grep -c '# BEGIN pwsite_" .. i .. "$' " .. cfgfile) or "0") == "0" then
+			http.write('{"ok":false,"err":"槽位不存在"}')
+		elseif #dom < 4 or not dom:match("^[a-z0-9][a-z0-9%.%-]*%.[a-z][a-z0-9]+$") then
+			http.write('{"ok":false,"err":"域名格式不合法(如 example.com)"}')
+		elseif luci.util.trim(luci.util.exec("grep -c 'DOMAIN-SUFFIX," .. dom .. ",pwsite_" .. i .. "$' " .. cfgfile) or "0") ~= "0" then
+			http.write('{"ok":false,"err":"该槽位已存在此域名"}')
+		else
+			luci.util.exec("sed -i '/# END pwsite_" .. i .. "$/i\\  - DOMAIN-SUFFIX," .. dom .. ",pwsite_" .. i .. "' " .. cfgfile)
+			local code = apic("PUT", "/configs?path=" .. cfgfile, "{}", 15)
+			if code == "204" or code == "200" then
+				http.write('{"ok":true,"out":"已添加 ' .. jstr(dom) .. ' -> pwsite_' .. i .. '（热载即时生效）"}')
+			else
+				luci.util.exec("sed -i '/DOMAIN-SUFFIX," .. dom .. ",pwsite_" .. i .. "$/d' " .. cfgfile)
+				apic("PUT", "/configs?path=" .. cfgfile, "{}", 15)
+				http.write('{"ok":false,"err":"热加载失败 HTTP ' .. jstr(code) .. '，已撤销该行"}')
+			end
+		end
+	elseif op == "site_del" then
+		local i = tonumber(http.formvalue("v")) or 0
+		local dom = tostring(http.formvalue("dom") or ""):lower():gsub("[^a-z0-9%.%-]", "")
+		if i < 1 or i > 20 or i ~= math.floor(i) or dom == "" then
+			http.write('{"ok":false,"err":"参数不合法"}')
+		elseif luci.util.trim(luci.util.exec("grep -c '# BEGIN pwsite_" .. i .. "$' " .. cfgfile) or "0") == "0" then
+			http.write('{"ok":false,"err":"槽位不存在"}')
+		else
+			luci.util.exec("sed -i '/DOMAIN-SUFFIX," .. dom .. ",pwsite_" .. i .. "$/d' " .. cfgfile)
+			local code = apic("PUT", "/configs?path=" .. cfgfile, "{}", 15)
+			http.write(yesno(code == "204" or code == "200",
+				'{"ok":true,"out":"已移除 ' .. jstr(dom) .. '"}',
+				'{"ok":false,"err":"热加载失败 HTTP ' .. jstr(code) .. '"}'))
+		end
+	elseif op == "slot_add" then
+		local sl = slot_list()
+		local n = (#sl > 0 and sl[#sl] or 0) + 1
+		if n > 20 then
+			http.write('{"ok":false,"err":"槽位已达上限20"}')
+		else
+			local bak = "/tmp/cfg.pre-slot"
+			luci.util.exec("cp " .. cfgfile .. " " .. bak)
+			local setS = site_uses(read_uses())
+			if next(setS) == nil then
+				setS = {}
+				for _, p in ipairs(providers()) do setS[p] = true end
+			end
+			if not slot_write(n, setS) then
+				luci.util.exec("cp " .. bak .. " " .. cfgfile)
+				http.write('{"ok":false,"err":"未找到插入点，已回滚"}')
+			else
+				local chk = luci.util.exec("mihomo -d /etc/mihomo -t 2>&1") or ""
+				local code = chk:match("test is successful") and apic("PUT", "/configs?path=" .. cfgfile, "{}", 20) or "test-fail"
+				if code == "204" or code == "200" then
+					http.write('{"ok":true,"out":"已建槽 pwsite_' .. n .. '（热载零瞬断；选节点绑定、加域名即走该槽出口）"}')
+				else
+					luci.util.exec("cp " .. bak .. " " .. cfgfile)
+					apic("PUT", "/configs?path=" .. cfgfile, "{}", 20)
+					http.write('{"ok":false,"err":"校验或热载失败(' .. jstr(code) .. ')，已回滚"}')
+				end
+			end
+		end
+	elseif op == "slot_del" then
+		local i = tonumber(http.formvalue("v")) or 0
+		if i < 1 or i > 20 or i ~= math.floor(i) or
+			luci.util.trim(luci.util.exec("grep -c '# BEGIN pwsite_" .. i .. "$' " .. cfgfile) or "0") == "0" then
+			http.write('{"ok":false,"err":"槽位不存在"}')
+		else
+			local bak = "/tmp/cfg.pre-slot"
+			luci.util.exec("cp " .. cfgfile .. " " .. bak)
+			if not slot_del_write(i) then
+				luci.util.exec("cp " .. bak .. " " .. cfgfile)
+				http.write('{"ok":false,"err":"改写失败，已回滚"}')
+			else
+				local chk = luci.util.exec("mihomo -d /etc/mihomo -t 2>&1") or ""
+				local code = chk:match("test is successful") and apic("PUT", "/configs?path=" .. cfgfile, "{}", 20) or "test-fail"
+				if code == "204" or code == "200" then
+					http.write('{"ok":true,"out":"已删槽 pwsite_' .. i .. ' 及其全部域名（热载零瞬断）"}')
+				else
+					luci.util.exec("cp " .. bak .. " " .. cfgfile)
+					apic("PUT", "/configs?path=" .. cfgfile, "{}", 20)
+					http.write('{"ok":false,"err":"校验或热载失败(' .. jstr(code) .. ')，已回滚"}')
+				end
+			end
+		end
+	else
+		http.write('{"ok":false,"err":"unknown op"}')
+	end
+end

@@ -1,0 +1,17 @@
+#!/bin/sh /etc/rc.common
+# START=98 晚于 S97mihomo; start 内再探 9090 就绪(geoip 加载 2-10s)才开接管,消空窗
+START=98
+STOP=10
+
+start() {
+    i=0
+    while [ $i -lt 15 ]; do
+        curl -s -m 2 http://127.0.0.1:9090/version >/dev/null 2>&1 && break
+        i=$((i+1)); sleep 1
+    done
+    sh /root/pwmeta-lan.sh on >/dev/null
+}
+
+stop() {
+    sh /root/pwmeta-lan.sh off >/dev/null
+}

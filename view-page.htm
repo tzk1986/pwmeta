@@ -1,0 +1,52 @@
+<%+header%>
+<style>
+.pwm h3{margin:4px 0 12px}
+.pwm table{border-collapse:collapse;margin:8px 0}
+.pwm td,.pwm th{border:1px solid #ddd;padding:4px 10px;text-align:left}
+.pwm pre{background:#fff;border:1px solid #ddd;padding:8px;overflow:auto;font-size:12px;max-height:600px}
+.pwm .k{color:#888}
+.pwm select{max-width:320px}
+#pwm-load{position:fixed;inset:0;background:rgba(240,240,240,.88);z-index:9999;display:flex;align-items:center;justify-content:center}
+#pwm-load div{background:#fff;border:1px solid #bbb;border-radius:8px;padding:18px 28px;font-size:15px;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+.spin{display:inline-block;width:14px;height:14px;margin-right:8px;border:3px solid #ddd;border-top-color:#4a90d9;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+</style>
+<div class="pwm">
+<h3>pwmeta · <%=title%></h3>
+<%=body%>
+</div>
+<script>
+var PWM_TK='<%=pwm_tk%>';
+function postact(d){
+ var m={select:"切换到节点",delay:"组内全节点测速",sub:"拉取全部订阅",reload:"配置热加载(实测零瞬断)",restart:"重启内核(瞬断2-3s)",takeover:"切换透明接管",pause:"暂停(回纯直连)",resume:"恢复(内核+接管)",logclear:"清空日志",site_add:"添加站点域名(热载生效)",site_del:"移除站点域名(热载生效)",subtoggle:"切换订阅源启用(热载生效)",subadd:"添加新订阅源",subdel:"删除订阅源(不可恢复)",slot_add:"新增站点槽位(热载零瞬断)",slot_del:"删除槽位(该槽全部域名一并移除,不可恢复)"};
+ if(d.op=="takeover"&&d.v=="off") m.takeover="关闭透明接管(回纯直连)";
+ if(d.op=="takeover"&&d.v=="on") m.takeover="开启全屋透明接管";
+ if(d.op=="select"&&String(d.group).indexOf("pwsite_")==0) m.select="站点槽位换绑节点(热切零瞬断)";
+ if(!confirm("确认："+(m[d.op]||d.op)+" ？")) return;
+ var f=["token="+PWM_TK]; for(var k in d) f.push(k+"="+encodeURIComponent(d[k]));
+ var u=window.location.pathname.replace(/\/(status|proxies|sites|ops|log)$/,"/act");
+ var t0=Date.now();
+ var ov=document.createElement("div"); ov.id="pwm-load";
+ ov.innerHTML="<div><span class=spin></span>正在执行（校验+热加载约5-10s，零瞬断）…</div>";
+ document.body.appendChild(ov);
+ fetch(u,{method:"POST",body:f.join("&"),headers:{"Content-Type":"application/x-www-form-urlencoded"}})
+ .then(function(r){return r.json()})
+ .then(function(j){ var s=Math.round((Date.now()-t0)/1000); var e=document.getElementById("pwm-load"); if(e)e.remove(); alert((j.ok?("完成（"+s+"s）："+(j.out||"ok")):("失败："+(j.err||"unknown")))); location.reload(); })
+ .catch(function(e){ var el=document.getElementById("pwm-load"); if(el)el.remove(); alert("请求失败 "+e); });
+}
+function psel(id,group){
+ var s=document.getElementById(id);
+ if(s) postact({op:"select",group:group,node:s.value});
+}
+function psite(id,i){
+ var s=document.getElementById(id);
+ if(s&&s.value.trim()) postact({op:"site_add",v:i,dom:s.value.trim()});
+ else alert("先输入域名");
+}
+function psubadd(){
+ var n=document.getElementById("subn"),u=document.getElementById("subu");
+ if(!n.value.trim()||!u.value.trim()){ alert("名称和URL都要填"); return; }
+ postact({op:"subadd",name:n.value.trim(),url:u.value.trim()});
+}
+</script>
+<%+footer%>

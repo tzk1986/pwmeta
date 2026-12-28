@@ -1,0 +1,5 @@
+#!/usr/bin/lua
+require "luci.cacheloader"
+require "luci.sgi.cgi"
+luci.dispatcher.indexcache = nil -- pwmeta: dump-reload drops upvalues
+luci.sgi.cgi.run()

@@ -1,0 +1,75 @@
+# pwmeta — OpenWrt + mihomo (Clash Meta) 薄控制面
+
+在 OpenWrt 路由器上用**裸 mihomo 内核 + 一组轻脚本/LuCI 面板**替代 PassWall2 全家桶：
+单内核常驻、分流/订阅/站点绑定全部 Web 可管、配置热加载零瞬断。
+
+适用：内存 ≤512MB 的小闪存路由器（实测 GL-MT3000 491MB / arm64），内核 mihomo v1.19.36。
+
+## 文件清单
+
+| 文件 | 落位 | 作用 |
+|---|---|---|
+| `controller-pwmeta.lua` | `/usr/lib/lua/luci/controller/pwmeta.lua` | LuCI 面板：状态/节点组/站点绑定/运维/日志 五页 + `/act` JSON API |
+| `view-page.htm` | `/usr/lib/lua/luci/view/pwmeta/page.htm` | 面板模板（含 act 请求封装、确认文案、执行中 loading 遮罩） |
+| `mihomo-init` | `/etc/init.d/mihomo` | procd 服务脚本（开机拉起、崩溃自动 respawn） |
+| `pwmeta-lan-init` | `/etc/init.d/pwmeta-lan` | 透明接管服务脚本 |
+| `pwmeta-lan.sh` | `/root/pwmeta-lan.sh` | 接管开关：80/443 REDIRECT→7892、53 DNAT→7874、QUIC DROP；`on/off` 幂等可全还原 |
+| `pwmeta-wd.sh` | `/root/pwmeta-wd.sh` | 看门狗（cron */2 + flock）：3 败重启内核 → 6 败撤接管回纯直连 → 2 好自动恢复；面板"应急暂停"立免战牌 |
+| `dl-zb.sh` | `/root/dl-zb.sh` | 下载 zashboard 到 `/etc/mihomo/ui` 作 external-ui |
+| `fix-cfg.sh` / `site-init.sh` | 一次性 | 订阅 exclude-filter/健康检查关闭；站点槽位初始化（历史参考，可跳过） |
+| `slot-test.lua` | 测试用 | 槽位增删逻辑干跑脚本 |
+
+## config.yaml 关键设计
+
+```yaml
+external-controller: 0.0.0.0:9090   # 建议收紧 bind-address
+mode: rule
+dns: { enable, listen: 路由器LAN IP:7874, fake-ip, fake-ip-range: 198.19.0.0/16 }
+proxy-providers:   # 订阅源，exclude-filter 剔除"续费/剩余"类非节点行
+rule-providers:
+  cndirect:        # 国内直连大列表（type: http 才可用）
+proxy-groups:
+  pwautog:   { type: url-test, use: [订阅A, 订阅B] }   # 兜底自动组
+  pwsite_N:  { type: select,   use: [...] }            # 站点槽位（数量动态）
+rules:
+  - GEOIP/私域直连…
+  # BEGIN pwsite_N          ← 面板"站点绑定"页维护的内联域名块
+  - DOMAIN-SUFFIX,x.com,pwsite_N
+  # END pwsite_N
+  - RULE-SET,cndirect,DIRECT
+  - MATCH,pwautog
+```
+
+## 面板功能
+
+- **状态**：内核版本/内存/出口 IP（直连 vs 代理对照）
+- **节点组**：Selector/URLTest/Fallback 全部支持下拉切换（PUT /proxies 热切零瞬断）；
+  URLTest 组钉选=冻结出口，再点测速=恢复自动择优（实测）
+- **站点绑定**：
+  - 订阅源两列独立勾选（自动组用哪些源 / 站点组用哪些源），各列至少保留 1
+  - 订阅源增删改（新源默认两列启用；写后 `mihomo -t` 校验，失败自动回滚）
+  - 站点槽位动态增删（上限 20），每槽绑定一个出口节点 + 多域名
+  - 域名增删=写内联规则块 + `PUT /configs` 热加载，实测即时生效不断流
+- **运维**：热加载 / 重启内核 / 开-关透明接管 / 应急暂停（免战牌）/ 清日志
+- **日志**：logread 尾部（logd 内存环 64KB，自动滚动，零 flash 写入）
+
+## 已知坑（v1.19.36 实测）
+
+1. REST 写接口一律 **PUT**（POST 全部 405）
+2. `type: file` 的 rule-provider 能加载但 **RULE-SET 永不命中**（内核 bug）→ 站点域名改**内联规则块**
+3. file 型 provider 字段是 `path:` 不是 `url:`
+4. BusyBox：`sed a\` 不支持多行插入（多行写文件改用 Lua io 直写）；无 `$((10#x))`
+5. 热加载不重建监听：端口/allow-lan 类参数改动必须重启内核（瞬断 2-3s）
+6. `PUT /configs` 后 rules 新增行**立即生效**，无需重启（旧"扰动10-20s"口径作废）
+
+## 安装（摘要）
+
+1. 拷贝 `controller-pwmeta.lua` / `view-page.htm` 到 LuCI 对应目录，`rm -f /tmp/luci-indexcache*`
+2. `site-init.sh` 风格的 awk 脚本生成 config 骨架（proxy-providers + pwautog + rules 标记块）
+3. `pwmeta-lan.sh on` + `/etc/init.d/mihomo enable` + cron 加 `*/2 * * * * flock -n /tmp/pwmeta-wd.lock sh /root/pwmeta-wd.sh`
+4. 面板 secret 读取自 `config.yaml` 顶层 `secret:`（请在自己设备上设置，勿用示例值）
+
+## 安全提示
+
+- `external-controller` 默认全网卡监听：建议 `bind-address` 收紧或防火墙限源
+- 本仓库不含任何真实订阅 URL / secret；示例占位符 `SET-YOUR-SECRET-IN-CONFIG`
