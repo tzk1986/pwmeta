@@ -13,8 +13,8 @@
 | `view-page.htm` | `/usr/lib/lua/luci/view/pwmeta/page.htm` | 面板模板（含 act 请求封装、确认文案、执行中 loading 遮罩） |
 | `mihomo-init` | `/etc/init.d/mihomo` | procd 服务脚本（开机拉起、崩溃自动 respawn） |
 | `pwmeta-lan-init` | `/etc/init.d/pwmeta-lan` | 透明接管服务脚本 |
-| `pwmeta-lan.sh` | `/root/pwmeta-lan.sh` | 接管开关：80/443 REDIRECT→7892、53 DNAT→7874、QUIC DROP；`on/off` 幂等可全还原 |
-| `pwmeta-wd.sh` | `/root/pwmeta-wd.sh` | 看门狗（cron */2 + flock）：3 败重启内核 → 6 败撤接管回纯直连 → 2 好自动恢复；面板"应急暂停"立免战牌 |
+| `pwmeta-lan.sh` | `/root/pwmeta-lan.sh` | 接管开关：80/443 REDIRECT→7892、53 DNAT→7874、QUIC DROP；`on/off` 幂等可全还原；off 附带 conntrack 清零防在途连接挂旧口 |
+| `pwmeta-wd.sh` | `/root/pwmeta-wd.sh` | 看门狗（cron */2 + flock）：3 败先"刷订阅→绿缓存秒切→组测速解钉"，仍死才重启内核 → 6 败撤接管回纯直连 → 2 好自动恢复；另探 7874 fake-ip 功能（连 3 败重启）、br-lan 出现 IPv6 全局地址告警一次；面板"应急暂停"立免战牌 |
 | `dl-zb.sh` | `/root/dl-zb.sh` | 下载 zashboard 到 `/etc/mihomo/ui` 作 external-ui |
 | `pwmeta-hc.sh` | 一次性 | 加固：9090 防火墙限源 + dnsmasq 不监听 WAN + 注册每日备份 cron（幂等） |
 | `pwmeta-bk.sh` | `/root/pwmeta-bk.sh` | 每日 3:17 备份 config/providers/面板/脚本，gzip 轮转保留 7 份，自证文件数 |
@@ -28,7 +28,7 @@
 external-controller: 0.0.0.0:9090   # 建议收紧 bind-address
 mode: rule
 dns: { enable, listen: 路由器LAN IP:7874, fake-ip, fake-ip-range: 198.19.0.0/16 }
-proxy-providers:   # 订阅源，exclude-filter 剔除"续费/剩余"类非节点行
+proxy-providers:   # 订阅源，exclude-filter 剔除"续费/剩余"类非节点行；interval: 21600（6h 自动刷新，订阅换血自救）
 rule-providers:
   cndirect:        # 国内直连大列表（type: http 才可用）
 proxy-groups:
@@ -69,6 +69,8 @@ rules:
 4. BusyBox：`sed a\` 不支持多行插入（多行写文件改用 Lua io 直写）；无 `$((10#x))`
 5. 热加载不重建监听：端口/allow-lan 类参数改动必须重启内核（瞬断 2-3s）
 6. `PUT /configs` 后 rules 新增行**立即生效**，无需重启（旧"扰动10-20s"口径作废）
+7. BusyBox 探针受限：`nc` 无 `-u`、无 `od`、`nslookup` 不支持自定义端口——探测 7874 DNS 用 `timeout 4 lua` + nixio dgram 手工查询（nixio 无 `settimeo/receive`，用 `recv`+timeout 兜底）
+8. url-test 组钉死节点**不会**压住择优：fixed 记手选、now 自动切健康节点（实测）；真正不自愈的是 select 型站点槽位绑死节点，需手动或走一键链复测
 
 ## 安装（摘要）
 

@@ -18,6 +18,7 @@ off)
   while iptables -t nat -D PREROUTING -i $IF -p tcp -m multiport --dports 80,443 -j REDIRECT --to-ports 7892 2>/dev/null; do :; done
   while iptables -t nat -D PREROUTING -i $IF -p udp --dport 53 -j DNAT --to-destination $DNSIP:7874 2>/dev/null; do :; done
   while iptables -t nat -D PREROUTING -i $IF -p tcp --dport 53 -j DNAT --to-destination $DNSIP:7874 2>/dev/null; do :; done
+  conntrack -F 2>/dev/null
   echo "OFF: $IF back to direct"
   exit 0 ;;
 *)
