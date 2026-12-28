@@ -183,8 +183,58 @@ function page_status()
 	page("状态总览", table.concat(parts))
 end
 
+-- 全组测速结果缓存（按节点名跨组复用；行格式 节点|ms|时间戳，30分钟内有效）
+local delayfile = "/tmp/pwmeta-delay.last"
+local DELAY_TTL = 1800
+
+-- 测速结果合并写缓存：本次所测组的成员以本次为准，其他组节点保留未过期数据
+local function cache_update(members, d)
+	local now = os.time()
+	local member = {}
+	for _, m2 in ipairs(members or {}) do member[m2] = true end
+	local keep = {}
+	local f0 = io.open(delayfile)
+	if f0 then
+		for l in f0:lines() do
+			local k, v, t = l:match("^(.*)|(-?%d+)|(%d+)$")
+			if k and not member[k] and tonumber(t) and now - tonumber(t) <= DELAY_TTL then
+				keep[#keep+1] = l
+			end
+		end
+		f0:close()
+	end
+	local f = io.open(delayfile, "w")
+	if not f then return end
+	for _, l in ipairs(keep) do f:write(l .. "\n") end
+	for k, v in pairs(d) do
+		if type(v) == "number" then
+			f:write(k .. "|" .. v .. "|" .. now .. "\n")
+		end
+	end
+	f:close()
+end
+
+local function delay_map()
+	local f = io.open(delayfile)
+	if not f then return nil end
+	local now = os.time()
+	local m, last = {}, 0
+	for l in f:lines() do
+		local k, v, t = l:match("^(.*)|(-?%d+)|(%d+)$")
+		t = tonumber(t)
+		if k and t and now - t <= DELAY_TTL then
+			m[k] = tonumber(v)
+			if t > last then last = t end
+		end
+	end
+	f:close()
+	if last == 0 then return nil end
+	return m, last
+end
+
 function page_proxies()
 	local parts = {}
+	parts[#parts+1] = "<p><button type='button' onclick=\"postact({op:'subdelay',v:'proxy'})\">更新订阅并全组测速</button> <span class='k'>订阅换血/节点全红时点这个；先刷新订阅再测速，约20-60s；绿标跨组复用，30分钟内免重测</span></p>"
 	parts[#parts+1] = "<table><tr><th>组</th><th>类型</th><th>当前节点</th><th>操作</th></tr>"
 	local d = api("GET", "/proxies", nil, 10)
 	if d and d.proxies then
@@ -201,16 +251,27 @@ function page_proxies()
 			local v = d.proxies[n]
 			local sid = "sel" .. i
 			local form = ""
+			local dm, dts
 			if (v.type == "Selector" or v.type == "URLTest" or v.type == "Fallback") and v.all and #v.all > 0 then
+				dm, dts = delay_map()
 				local opts = {}
 				for _, m in ipairs(v.all) do
 					local sel = (m == v.now) and " selected" or ""
-					opts[#opts+1] = "<option value='" .. esc(m) .. "'" .. sel .. ">" .. esc(m) .. "</option>"
+					local sty, extra = "", ""
+					if dm then
+						if dm[m] and dm[m] >= 0 then
+							sty, extra = " style='color:green'", " ✔ " .. dm[m] .. "ms"
+						else
+							sty, extra = " style='color:#a00'", " ✘不通"
+						end
+					end
+					opts[#opts+1] = "<option" .. sty .. " value='" .. esc(m) .. "'" .. sel .. ">" .. esc(m .. extra) .. "</option>"
 				end
 				form = "<select id='" .. sid .. "'>" .. table.concat(opts) .. "</select> " ..
 					"<button type='button' onclick=\"psel('" .. sid .. "','" .. jsq(n) .. "')\">切换</button> "
 			end
 			form = form .. "<button type='button' onclick=\"postact({op:'delay',group:'" .. jsq(n) .. "'})\">测速</button>"
+			if dm then form = form .. " <span class='k'>(" .. os.date("%H:%M", dts) .. " 测，绿✔=可用)</span>" end
 			local badge = ""
 			if v.type == "URLTest" or v.type == "Fallback" or v.type == "LoadBalance" then
 				badge = (v.fixed and v.fixed ~= "") and
@@ -403,13 +464,26 @@ local function use_apply(setA, setS)
 		"] 已应用（热载零瞬断；站点原绑节点如属被停订阅会回落未绑定，需重选）"
 end
 
--- 槽位域名列表
+-- 槽位域名列表（域名行目标可能是本槽或 pwautog=停用态，都要列出）
 local function site_domains(i)
 	local out = luci.util.exec("sed -n '/# BEGIN pwsite_" .. i .. "$/,/# END pwsite_" .. i .. "$/p' " .. cfgfile ..
-		" 2>/dev/null | sed -n 's/^  - DOMAIN-SUFFIX,\\([a-z0-9%.%-]*\\),pwsite_" .. i .. "$/\\1/p'") or ""
+		" 2>/dev/null | sed -n 's/^  - DOMAIN-SUFFIX,\\([a-z0-9%.%-]*\\),[^,]*$/\\1/p'") or ""
 	local list = {}
 	for d in out:gmatch("%S+") do list[#list+1] = d end
 	return list
+end
+
+-- 槽位启用态：块内域名若全部指向 pwautog 则视为停用（无域名时算启用）
+local function slot_enabled(i)
+	local blk = luci.util.exec("sed -n '/# BEGIN pwsite_" .. i .. "$/,/# END pwsite_" .. i .. "$/p' " .. cfgfile .. " 2>/dev/null") or ""
+	local tot, own = 0, 0
+	for l in blk:gmatch("[^\n]+") do
+		if l:match("^  %- DOMAIN%-SUFFIX,") then
+			tot = tot + 1
+			if l:match(",pwsite_" .. i .. "$") then own = own + 1 end
+		end
+	end
+	return tot == 0 or own > 0
 end
 
 -- 节点名 -> 订阅源
@@ -449,25 +523,38 @@ function page_sites()
 		"<button type='button' onclick=\"psubadd()\">添加并启用</button></p>"
 	-- 站点槽位区
 	parts[#parts+1] = "<h3>站点槽位（域名走指定节点；改绑/增删均热载零瞬断）</h3>"
+	parts[#parts+1] = "<p><button type='button' onclick=\"postact({op:'subdelay',v:'site'})\">更新订阅并测速全部站点槽位</button> <span class='k'>节点全红先点这个（刷新订阅→重测各槽位）；绿标与节点组页共用一份数据</span></p>"
 	parts[#parts+1] = "<table><tr><th>槽位</th><th>出口节点（[ ]为所属订阅）</th><th>绑定域名</th></tr>"
 	local nm = nodemap()
 	for _, i in ipairs(slot_list()) do
 		local g = "pwsite_" .. i
+		local en = slot_enabled(i)
 		local q = api("GET", "/proxies/" .. g, nil, 6)
 		local ctl = "<span style='color:red'>组不存在</span>"
+		local sdm, sdts
 		if q and type(q.all) == "table" then
+			sdm, sdts = delay_map()
 			local opts = {}
 			for _, m2 in ipairs(q.all) do
 				local tag = (m2 == "DIRECT") and "（直连）" or (nm[m2] and (" [" .. nm[m2] .. "]") or "")
 				local sel = (m2 == q.now) and " selected" or ""
-				opts[#opts+1] = "<option value='" .. esc(m2) .. "'" .. sel .. ">" .. esc(m2 .. tag) .. "</option>"
+				local sty = ""
+				if sdm then
+					if sdm[m2] and sdm[m2] >= 0 then
+						sty, tag = " style='color:green'", tag .. " ✔ " .. sdm[m2] .. "ms"
+					else
+						sty, tag = " style='color:#a00'", tag .. " ✘不通"
+					end
+				end
+				opts[#opts+1] = "<option" .. sty .. " value='" .. esc(m2) .. "'" .. sel .. ">" .. esc(m2 .. tag) .. "</option>"
 			end
 			local sid = "ss" .. i
 			ctl = "<select id='" .. sid .. "'>" .. table.concat(opts) .. "</select> " ..
 				"<button type='button' onclick=\"psel('" .. sid .. "','pwsite_" .. i .. "')\">绑定</button> " ..
 				"<button type='button' onclick=\"postact({op:'delay',group:'pwsite_" .. i .. "'})\">测速</button> " ..
 				"<button type='button' style='color:#a00' onclick=\"postact({op:'slot_del',v:'" .. i .. "'})\">删槽</button> " ..
-				"<br><span class='k'>当前: " .. esc(q.now or "-") .. " · 共 " .. #q.all .. " 节点</span>"
+				"<br><span class='k'>当前: " .. esc(q.now or "-") .. " · 共 " .. #q.all .. " 节点" ..
+				(sdm and ("（" .. os.date("%H:%M", sdts) .. " 测，绿✔=可用）") or "") .. "</span>"
 		end
 		local rows = {}
 		for _, d in ipairs(site_domains(i)) do
@@ -477,11 +564,15 @@ function page_sites()
 		local iid = "in" .. i
 		rows[#rows+1] = "<input type='text' id='" .. iid .. "' size=20 placeholder='example.com'> " ..
 			"<button type='button' onclick=\"psite('" .. iid .. "'," .. i .. ")\">添加</button>"
-		parts[#parts+1] = "<tr><td><b>" .. g .. "</b></td><td>" .. ctl .. "</td><td>" .. table.concat(rows, "<br>") .. "</td></tr>"
+		local enhtml = "<label><input type='checkbox'" .. (en and " checked" or "") ..
+			" onclick=\"postact({op:'slot_en',v:'" .. i .. "',ck:this.checked?1:0})\"> 启用</label>" ..
+			(en and "" or " <b style='color:#888'>停用中·域名走自动组</b>")
+		parts[#parts+1] = "<tr><td><b>" .. g .. "</b><br>" .. enhtml .. "</td><td>" .. ctl .. "</td><td>" .. table.concat(rows, "<br>") .. "</td></tr>"
 	end
 	parts[#parts+1] = "</table>"
 	parts[#parts+1] = "<p><button type='button' onclick=\"postact({op:'slot_add'})\">＋ 新增站点槽位（编号自动递增，上限20）</button></p>"
-	parts[#parts+1] = "<p class='k'>域名按 DOMAIN-SUFFIX 匹配子域；添加即写入 config rules 标记块并热加载，实测立即生效不断流。删槽会连同该槽全部已绑域名一并移除。</p>"
+	parts[#parts+1] = "<p class='k'>域名按 DOMAIN-SUFFIX 匹配子域；添加即写入 config rules 标记块并热加载，实测立即生效不断流。删槽会连同该槽全部已绑域名一并移除。" ..
+		"取消\"启用\"=块内域名改走自动组 pwautog（绑定与所选节点原样保留，重新勾选即恢复），同样热载零瞬断。</p>"
 	page("站点绑定", table.concat(parts))
 end
 
@@ -549,7 +640,10 @@ function act()
 		-- 老接口 GET /group/{组}/delay 才是全组成员并行探测(返回 节点->ms)
 		local p = api("GET", "/proxies/" .. g, nil, 6)
 		local total = p and type(p.all) == "table" and #p.all or 0
-		local d = api("GET", "/group/" .. g .. "/delay?timeout=3000&url=http://www.gstatic.com/generate_204", nil, 60)
+		local d = api("GET", "/group/" .. g .. "/delay?timeout=3000&url=https://www.google.com/generate_204", nil, 60)
+		if type(d) == "table" then
+			cache_update(p and p.all, d)
+		end
 		local min, max, sum, ok = nil, nil, 0, 0
 		if d then
 			for _, v in pairs(d) do
@@ -570,11 +664,46 @@ function act()
 	elseif op == "sub" then
 		local msgs = {}
 		for _, p in ipairs(providers()) do
-			local d = api("PUT", "/providers/proxies/" .. safe(p), nil, 60)
-			msgs[#msgs+1] = p .. (d and " ok" or " FAIL")
+			-- 204 空 body，api 解析必误判 FAIL；写接口一律用状态码
+			local code = apic("PUT", "/providers/proxies/" .. safe(p), nil, 60)
+			msgs[#msgs+1] = p .. ((code == "204" or code == "200") and " ok" or " FAIL(" .. code .. ")")
 		end
 		if #msgs == 0 then msgs[1] = "无订阅源" end
 		http.write('{"ok":true,"out":"' .. jstr(table.concat(msgs, ", ")) .. '"}')
+	elseif op == "subdelay" then
+		local msgs = {}
+		for _, p in ipairs(providers()) do
+			local code = apic("PUT", "/providers/proxies/" .. safe(p), nil, 60)
+			msgs[#msgs+1] = p .. ((code == "204" or code == "200") and "已刷新" or "FAIL(" .. code .. ")")
+		end
+		local which = http.formvalue("v")
+		local dd = api("GET", "/proxies", nil, 10)
+		local gs = {}
+		if dd and dd.proxies then
+			for n, v2 in pairs(dd.proxies) do
+				if v2.all and (v2.type == "Selector" or v2.type == "URLTest" or v2.type == "Fallback" or v2.type == "LoadBalance") then
+					if which == "site" then
+						if n:match("^pwsite_%d+$") then gs[#gs+1] = n end
+					elseif #gs < 8 then
+						gs[#gs+1] = n
+					end
+				end
+			end
+		end
+		table.sort(gs)
+		local okg, failg = 0, 0
+		for _, g in ipairs(gs) do
+			local p = api("GET", "/proxies/" .. g, nil, 6)
+			local d = api("GET", "/group/" .. g .. "/delay?timeout=3000&url=https://www.google.com/generate_204", nil, 45)
+			if type(d) == "table" then
+				okg = okg + 1
+				cache_update(p and p.all, d)
+			else
+				failg = failg + 1
+			end
+		end
+		http.write('{"ok":true,"out":"' .. jstr(table.concat(msgs, ", ")) .. "；已测 " .. okg .. " 组" ..
+			(failg > 0 and "，失败 " .. failg .. " 组" or "") .. '（刷新本页看绿标）"}')
 	elseif op == "reload" then
 		local code = apic("PUT", "/configs?path=" .. cfgfile, "{}", 15)
 		http.write(yesno(code == "204" or code == "200",
@@ -708,15 +837,17 @@ function act()
 			http.write('{"ok":false,"err":"槽位不存在"}')
 		elseif #dom < 4 or not dom:match("^[a-z0-9][a-z0-9%.%-]*%.[a-z][a-z0-9]+$") then
 			http.write('{"ok":false,"err":"域名格式不合法(如 example.com)"}')
-		elseif luci.util.trim(luci.util.exec("grep -c 'DOMAIN-SUFFIX," .. dom .. ",pwsite_" .. i .. "$' " .. cfgfile) or "0") ~= "0" then
+		elseif tonumber(luci.util.exec("sed -n '/# BEGIN pwsite_" .. i .. "$/,/# END pwsite_" .. i .. "$/p' " .. cfgfile ..
+			" 2>/dev/null | grep -c 'DOMAIN-SUFFIX," .. dom .. ",") or 0) ~= 0 then
 			http.write('{"ok":false,"err":"该槽位已存在此域名"}')
 		else
-			luci.util.exec("sed -i '/# END pwsite_" .. i .. "$/i\\  - DOMAIN-SUFFIX," .. dom .. ",pwsite_" .. i .. "' " .. cfgfile)
+			local tgt = slot_enabled(i) and ("pwsite_" .. i) or "pwautog"
+			luci.util.exec("sed -i '/# END pwsite_" .. i .. "$/i\\  - DOMAIN-SUFFIX," .. dom .. "," .. tgt .. "' " .. cfgfile)
 			local code = apic("PUT", "/configs?path=" .. cfgfile, "{}", 15)
 			if code == "204" or code == "200" then
-				http.write('{"ok":true,"out":"已添加 ' .. jstr(dom) .. ' -> pwsite_' .. i .. '（热载即时生效）"}')
+				http.write('{"ok":true,"out":"已添加 ' .. jstr(dom) .. ' -> ' .. jstr(tgt) .. '（热载即时生效）"}')
 			else
-				luci.util.exec("sed -i '/DOMAIN-SUFFIX," .. dom .. ",pwsite_" .. i .. "$/d' " .. cfgfile)
+				luci.util.exec("sed -i '/DOMAIN-SUFFIX," .. dom .. "," .. tgt .. "$/d' " .. cfgfile)
 				apic("PUT", "/configs?path=" .. cfgfile, "{}", 15)
 				http.write('{"ok":false,"err":"热加载失败 HTTP ' .. jstr(code) .. '，已撤销该行"}')
 			end
@@ -729,7 +860,8 @@ function act()
 		elseif luci.util.trim(luci.util.exec("grep -c '# BEGIN pwsite_" .. i .. "$' " .. cfgfile) or "0") == "0" then
 			http.write('{"ok":false,"err":"槽位不存在"}')
 		else
-			luci.util.exec("sed -i '/DOMAIN-SUFFIX," .. dom .. ",pwsite_" .. i .. "$/d' " .. cfgfile)
+			local tgt = slot_enabled(i) and ("pwsite_" .. i) or "pwautog"
+			luci.util.exec("sed -i '/DOMAIN-SUFFIX," .. dom .. "," .. tgt .. "$/d' " .. cfgfile)
 			local code = apic("PUT", "/configs?path=" .. cfgfile, "{}", 15)
 			http.write(yesno(code == "204" or code == "200",
 				'{"ok":true,"out":"已移除 ' .. jstr(dom) .. '"}',
@@ -784,6 +916,28 @@ function act()
 					apic("PUT", "/configs?path=" .. cfgfile, "{}", 20)
 					http.write('{"ok":false,"err":"校验或热载失败(' .. jstr(code) .. ')，已回滚"}')
 				end
+			end
+		end
+	elseif op == "slot_en" then
+		local i = tonumber(http.formvalue("v")) or 0
+		local ck = http.formvalue("ck") == "1"
+		if i < 1 or i > 20 or i ~= math.floor(i) or
+			luci.util.trim(luci.util.exec("grep -c '# BEGIN pwsite_" .. i .. "$' " .. cfgfile) or "0") == "0" then
+			http.write('{"ok":false,"err":"槽位不存在"}')
+		else
+			local bak = "/tmp/cfg.pre-sloten"
+			luci.util.exec("cp " .. cfgfile .. " " .. bak)
+			local from = ck and "pwautog" or ("pwsite_" .. i)
+			local to = ck and ("pwsite_" .. i) or "pwautog"
+			luci.util.exec("sed -i '/# BEGIN pwsite_" .. i .. "$/,/# END pwsite_" .. i .. "$/s/," .. from .. "$/," .. to .. "/' " .. cfgfile)
+			local chk = luci.util.exec("mihomo -d /etc/mihomo -t 2>&1") or ""
+			local code = chk:match("test is successful") and apic("PUT", "/configs?path=" .. cfgfile, "{}", 20) or "test-fail"
+			if code == "204" or code == "200" then
+				http.write('{"ok":true,"out":"' .. (ck and "已启用：本槽域名恢复走绑定节点" or "已停用：绑定保留，域名改走自动组 pwautog") .. '（热载零瞬断）"}')
+			else
+				luci.util.exec("cp " .. bak .. " " .. cfgfile)
+				apic("PUT", "/configs?path=" .. cfgfile, "{}", 20)
+				http.write('{"ok":false,"err":"校验或热载失败(' .. jstr(code) .. ')，已回滚"}')
 			end
 		end
 	else
