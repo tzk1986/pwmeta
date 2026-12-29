@@ -11,10 +11,10 @@
 |---|---|---|
 | `controller-pwmeta.lua` | `/usr/lib/lua/luci/controller/pwmeta.lua` | LuCI 面板：状态/节点组/站点绑定/运维/日志 五页 + `/act` JSON API |
 | `view-page.htm` | `/usr/lib/lua/luci/view/pwmeta/page.htm` | 面板模板（含 act 请求封装、确认文案、执行中 loading 遮罩） |
-| `mihomo-init` | `/etc/init.d/mihomo` | procd 服务脚本（开机拉起、崩溃自动 respawn） |
+| `mihomo-init` | `/etc/init.d/mihomo` | procd 服务脚本（开机拉起、崩溃自动 respawn；启动前自动把 config 的 `dns.listen` 同步为 br-lan 当前 IP，换网段免改 config） |
 | `pwmeta-lan-init` | `/etc/init.d/pwmeta-lan` | 透明接管服务脚本 |
-| `pwmeta-lan.sh` | `/root/pwmeta-lan.sh` | 接管开关：80/443 REDIRECT→7892、53 DNAT→7874、QUIC DROP；`on/off` 幂等可全还原；off 附带 conntrack 清零防在途连接挂旧口 |
-| `pwmeta-wd.sh` | `/root/pwmeta-wd.sh` | 看门狗（cron */2 + flock）：3 败先"刷订阅→绿缓存秒切→组测速解钉"，仍死才重启内核 → 6 败撤接管回纯直连 → 2 好自动恢复；另探 7874 fake-ip 功能（连 3 败重启）、br-lan 出现 IPv6 全局地址告警一次；面板"应急暂停"立免战牌 |
+| `pwmeta-lan.sh` | `/root/pwmeta-lan.sh` | 接管开关：80/443 REDIRECT→7892、53 DNAT→7874、QUIC DROP；`on/off` 幂等可全还原；off 附带 conntrack 清零防在途连接挂旧口；**DNSIP 运行时从网口自动探测（12-29 起），换网段/新设备免改代码；off 按 :7874 端口匹配删除，旧网段残留规则也能清** |
+| `pwmeta-wd.sh` | `/root/pwmeta-wd.sh` | 看门狗（cron */2 + flock）：3 败先"刷订阅→绿缓存秒切→组测速解钉"，仍死才重启内核 → 6 败撤接管回纯直连 → 2 好自动恢复；另探 7874 fake-ip 功能（连 3 败重启；探测 IP 自动读取，br-lan 无 IP 时跳过不误判）、br-lan 出现 IPv6 全局地址告警一次；面板"应急暂停"立免战牌 |
 | `dl-zb.sh` | `/root/dl-zb.sh` | 下载 zashboard 到 `/etc/mihomo/ui` 作 external-ui |
 | `pwmeta-hc.sh` | 一次性 | 加固：9090 防火墙限源 + dnsmasq 不监听 WAN + 注册每日备份 cron（幂等） |
 | `pwmeta-bk.sh` | `/root/pwmeta-bk.sh` | 每日 3:17 备份 config/providers/面板/脚本，gzip 轮转保留 7 份，自证文件数 |
@@ -78,6 +78,7 @@ rules:
 2. `site-init.sh` 风格的 awk 脚本生成 config 骨架（proxy-providers + pwautog + rules 标记块）
 3. `pwmeta-lan.sh on` + `/etc/init.d/mihomo enable` + cron 加 `*/2 * * * * flock -n /tmp/pwmeta-wd.lock sh /root/pwmeta-wd.sh`
 4. 面板 secret 读取自 `config.yaml` 顶层 `secret:`（请在自己设备上设置，勿用示例值）
+5. **网段自由**：接管/DNS 探测的 LAN IP 全部运行时自动探测（lan.sh、wd.sh、init 三处均无硬编码网段），新设备任意网段直接可用；唯一要求是该设备 LAN 网段别与上游网络撞段。示例 config 里的 `192.168.11.1` 仅为 MT3000 实际值，首次开机 init 会自动改写为本网段网关 IP
 
 ## 安全提示
 

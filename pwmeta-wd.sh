@@ -7,6 +7,8 @@ S=/tmp/pwmeta-wd
 C=/etc/mihomo/config.yaml
 LAN=/root/pwmeta-lan.sh
 probe() { curl -sf -m 6 -x http://127.0.0.1:7890 http://www.gstatic.com/generate_204 >/dev/null 2>&1; }
+LANIP=$(ip -4 addr show dev br-lan scope global 2>/dev/null | awk '/inet /{gsub("/.*","",$2);print $2;exit}')
+export LANIP
 
 # IPv6 旁路告警(出现时报一次,消失后复位)
 if ip -6 addr show dev br-lan scope global 2>/dev/null | grep -q inet6; then
@@ -24,7 +26,9 @@ wtoff=$(cat $S.off 2>/dev/null || echo 0)
 if probe; then
 	echo 0 > $S.fail
 	# 7874 fake-ip 功能探测: 手工 DNS 查询应得 198.19.x 响应
-	if timeout 4 lua -e 's=require"nixio".socket("inet","dgram");s:sendto("\0\0\1\0\0\1\0\0\0\0\0\0\3www\6google\003com\0\0\1\0\1","192.168.11.1",7874);r=s:recv(512);os.exit(r and r:find(string.char(198,19),1,true) and 0 or 1)' 2>/dev/null; then
+	if [ -z "$LANIP" ]; then
+		: # br-lan 无 IP(未起来),跳过 DNS 探测,不误判
+	elif timeout 4 lua -e 'local ip=os.getenv("LANIP") s=require"nixio".socket("inet","dgram");s:sendto("\0\0\1\0\0\1\0\0\0\0\0\0\3www\6google\003com\0\0\1\0\1",ip,7874);r=s:recv(512);os.exit(r and r:find(string.char(198,19),1,true) and 0 or 1)' 2>/dev/null; then
 		rm -f $S.dns
 	else
 		d=$(cat $S.dns 2>/dev/null || echo 0)
