@@ -7,7 +7,7 @@ grep -q pwmeta-9090-pc /etc/config/firewall || {
 	uci set firewall.@rule[-1].src='lan'
 	uci set firewall.@rule[-1].proto='tcp'
 	uci set firewall.@rule[-1].dest_port='9090'
-	uci set firewall.@rule[-1].source='192.168.11.248'
+	uci set firewall.@rule[-1].source='192.168.12.248'	# 改成你自己管理PC的LAN IP
 	uci set firewall.@rule[-1].target='ACCEPT'
 	uci add firewall rule >/dev/null
 	uci set firewall.@rule[-1].name='pwmeta-9090-drop'
