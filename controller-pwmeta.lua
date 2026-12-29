@@ -55,6 +55,19 @@ local function jsq(s)
 	return s
 end
 
+-- UTC 串(内核 updatedAt,如 2026-12-28T20:19:58Z)→ 路由器本地时区显示;时差现算,改时区自动跟变
+local function utc2local(s)
+	s = tostring(s or "")
+	if s == "" or s == "nil" then return "?" end
+	local y, mo, d, h, mi, se = s:match("^(%d+)-(%d+)-(%d+)[T ](%d+):(%d+):(%d+)")
+	if not y or tonumber(y) < 2000 then return "?" end
+	local base = os.time({ year = tonumber(y), month = tonumber(mo), day = tonumber(d),
+		hour = tonumber(h), min = tonumber(mi), sec = tonumber(se), isdst = false })
+	local n = os.time()
+	local off = os.time(os.date("*t", n)) - os.time(os.date("!*t", n))
+	return os.date("%Y-%m-%d %H:%M:%S", base + off) .. "（本地）"
+end
+
 local function token()
 	local t = nixio.fs.readfile("/tmp/pwmeta.token")
 	if not t or #t < 8 then
@@ -213,7 +226,7 @@ function page_status()
 	for _, p in ipairs(providers()) do
 		local pp = api("GET", "/providers/proxies/" .. safe(p), nil, 4)
 		if pp and pp.proxies then
-			row("订阅 " .. esc(p), #pp.proxies .. " 节点 · 更新于 " .. esc(pp.updatedAt or "?"))
+			row("订阅 " .. esc(p), #pp.proxies .. " 节点 · 更新于 " .. esc(utc2local(pp.updatedAt)))
 		else
 			row("订阅 " .. esc(p), "<span style='color:red'>无响应/拉取失败</span>")
 		end
@@ -566,7 +579,7 @@ function page_sites()
 		local ckS = onS[p] and " checked" or ""
 		parts[#parts+1] = "<tr><td><input type='checkbox'" .. ckA .. " onclick=\"postact({op:'subtoggle',p:'" .. jsq(p) .. "',t:'A',v:this.checked?1:0})\"></td>" ..
 			"<td><input type='checkbox'" .. ckS .. " onclick=\"postact({op:'subtoggle',p:'" .. jsq(p) .. "',t:'S',v:this.checked?1:0})\"></td>" ..
-			"<td><b>" .. esc(p) .. "</b></td><td>" .. cnt .. "</td><td>" .. esc(pp and pp.updatedAt or "无数据") .. "</td>" ..
+			"<td><b>" .. esc(p) .. "</b></td><td>" .. cnt .. "</td><td>" .. esc(pp and pp.updatedAt and utc2local(pp.updatedAt) or "无数据") .. "</td>" ..
 			"<td><button type='button' onclick=\"postact({op:'subdel',p:'" .. jsq(p) .. "'})\">删除源</button></td></tr>"
 	end
 	parts[#parts+1] = "</table>"
