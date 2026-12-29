@@ -19,7 +19,7 @@
 | `dl-zb.sh` | `/root/dl-zb.sh` | 下载 zashboard 到 `/etc/mihomo/ui` 作 external-ui |
 | `pwmeta-hc.sh` | 一次性 | 加固：9090 防火墙限源 + dnsmasq 不监听 WAN + 注册每日备份 cron（幂等）；**PC IP 自动取当前 SSH 会话来源、WAN 口按默认路由探测，换网段/新设备免改脚本**（也可参数覆盖：`sh pwmeta-hc.sh [PC-IP] [WAN口]`）；注意 firewall4 设备规则落 nft（`nft list ruleset` 查，`iptables -S` 看不到属正常） |
 | `pwmeta-bk.sh` | `/root/pwmeta-bk.sh` | 每日 3:17 备份 config/providers/面板/脚本，gzip 轮转保留 7 份，自证文件数 |
-| `geo-edit.sh` | 一次性 | 瘦身：GEOIP→IP-CIDR 私域显式清单后删 geoip.metadb（省 8.2MB；勿把 fake-ip 段列入） |
+| `geo-edit.sh` | 一次性 | **（12-29 口径反转，仅存历史）**旧版删 geoip.metadb 瘦身——结果微信/小程序等按裸 IP 连国内云的流量全漏兜底走节点（实测直连省 4.8s/次），已恢复 GEOIP,CN,DIRECT + metadb（8.6MB 必要文件勿删）；IP-CIDR 私域清单保留 |
 | `fix-cfg.sh` / `site-init.sh` | 一次性 | 订阅 exclude-filter/健康检查关闭；站点槽位初始化（历史参考，可跳过） |
 | `slot-test.lua` | 测试用 | 槽位增删逻辑干跑脚本 |
 
@@ -36,11 +36,13 @@ proxy-groups:
   pwautog:   { type: url-test, use: [订阅A, 订阅B] }   # 兜底自动组
   pwsite_N:  { type: select,   use: [...] }            # 站点槽位（数量动态）
 rules:
-  - IP-CIDR 私域直连清单…   # GEOIP 已由 geo-edit.sh 替换，geoip.metadb 可删
+  - IP-CIDR 私域直连清单…   # 保留（no-resolve，防 fake-ip 段误判）
   # BEGIN pwsite_N          ← 面板"站点绑定"页维护的内联域名块
   - DOMAIN-SUFFIX,x.com,pwsite_N
   # END pwsite_N
   - RULE-SET,cndirect,DIRECT
+  - DOMAIN-SUFFIX,gstatic.com,pwautog   # 有国内边缘的境外域钉在 GEOIP 前防误判
+  - GEOIP,CN,DIRECT                     # 12-29 恢复：裸IP连国内云(微信/小程序)靠它，geoip.metadb 勿删
   - MATCH,pwautog
 ```
 
@@ -77,6 +79,8 @@ rules:
 7. BusyBox 探针受限：`nc` 无 `-u`、无 `od`、`nslookup` 不支持自定义端口——探测 7874 DNS 用 `timeout 4 lua` + nixio dgram 手工查询（nixio 无 `settimeo/receive`，用 `recv`+timeout 兜底；且 `recv` 必须带长度参数如 `recv(512)`，`setopt("inet","udp",…)` 在 BE3600 的 nixio 上报 unsupported level）
 8. url-test 组钉死节点**不会**压住择优：fixed 记手选、now 自动切健康节点（实测）；真正不自愈的是 select 型站点槽位绑死节点，需手动或走一键链复测
 9. `mihomo -t` 阶段 select 组 `proxies:` 显式列 provider 节点名会报 `'xxx' not found`（-t 时 provider 成员集未解析）→ 站点槽正确姿势：组里只列 `DIRECT`，起服后 `PUT /proxies/{槽}` 绑节点（store-selected 持久，重启记忆）——面板增槽逻辑即按此实现
+10. `PUT /configs` 热载必须带 JSON body（如 `{"path":"/etc/mihomo/config.yaml"}`），空 body 回 400；config 里 secret 若带引号，取用时 `tr -d '"'` 去引号再拼 Bearer，否则 401
+11. 分流完整性：只有域名清单不够——微信/QQ/小程序大量**按裸 IP 直连国内云**（腾讯云/联通段等），无 GEOIP,CN,DIRECT 时全部漏进 MATCH 走节点（实测一次 4.8s vs 直连 0.02s）。geoip.metadb 属必要文件，瘦身勿动
 
 ## 安装（摘要）
 
