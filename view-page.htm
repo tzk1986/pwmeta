@@ -6,6 +6,14 @@
 .pwm pre{background:#fff;border:1px solid #ddd;padding:8px;overflow:auto;font-size:12px;max-height:600px}
 .pwm .k{color:#888}
 .pwm select{max-width:320px}
+.pwm .tw{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+@media (max-width:640px){
+.pwm td,.pwm th{padding:3px 6px;font-size:13px}
+.pwm select{max-width:180px}
+.pwm button{font-size:12px;padding:2px 8px}
+.pwm td code{word-break:break-all;white-space:normal}
+.pwm pre{font-size:11px}
+}
 #pwm-load{position:fixed;inset:0;background:rgba(240,240,240,.88);z-index:9999;display:flex;align-items:center;justify-content:center}
 #pwm-load div{background:#fff;border:1px solid #bbb;border-radius:8px;padding:18px 28px;font-size:15px;box-shadow:0 2px 8px rgba(0,0,0,.15)}
 .spin{display:inline-block;width:14px;height:14px;margin-right:8px;border:3px solid #ddd;border-top-color:#4a90d9;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}
@@ -56,5 +64,15 @@ function psubadd(){
  if(!n.value.trim()||!u.value.trim()){ alert("名称和URL都要填"); return; }
  postact({op:"subadd",name:n.value.trim(),url:u.value.trim()});
 }
+(function(){
+ var ts=document.querySelectorAll(".pwm table");
+ for(var i=0;i<ts.length;i++){
+  var t=ts[i],w=t.parentNode;
+  if(w&&(!w.classList||!w.classList.contains("tw"))){
+   var d=document.createElement("div");d.className="tw";
+   w.insertBefore(d,t);d.appendChild(t);
+  }
+ }
+})();
 </script>
 <%+footer%>
