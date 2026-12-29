@@ -4,6 +4,7 @@
 单内核常驻、分流/订阅/站点绑定全部 Web 可管、配置热加载零瞬断。
 
 适用：内存 ≤512MB 的小闪存路由器（实测 GL-MT3000 491MB / arm64），内核 mihomo v1.19.36。
+已实测设备类型：GL-MT3000（OpenWrt 23.05，LAN 192.168.11.1）、GL-BE3600（Gl.iNet 4.10.3 / OpenWrt 23.05，aarch64 / 908MB，LAN 192.168.12.1，2026-12-29 起为现行设备；MT3000 已撤除）。
 
 ## 文件清单
 
@@ -73,7 +74,7 @@ rules:
 4. BusyBox：`sed a\` 不支持多行插入（多行写文件改用 Lua io 直写）；无 `$((10#x))`
 5. 热加载不重建监听：端口/allow-lan 类参数改动必须重启内核（瞬断 2-3s）
 6. `PUT /configs` 后 rules 新增行**立即生效**，无需重启（旧"扰动10-20s"口径作废）
-7. BusyBox 探针受限：`nc` 无 `-u`、无 `od`、`nslookup` 不支持自定义端口——探测 7874 DNS 用 `timeout 4 lua` + nixio dgram 手工查询（nixio 无 `settimeo/receive`，用 `recv`+timeout 兜底）
+7. BusyBox 探针受限：`nc` 无 `-u`、无 `od`、`nslookup` 不支持自定义端口——探测 7874 DNS 用 `timeout 4 lua` + nixio dgram 手工查询（nixio 无 `settimeo/receive`，用 `recv`+timeout 兜底；且 `recv` 必须带长度参数如 `recv(512)`，`setopt("inet","udp",…)` 在 BE3600 的 nixio 上报 unsupported level）
 8. url-test 组钉死节点**不会**压住择优：fixed 记手选、now 自动切健康节点（实测）；真正不自愈的是 select 型站点槽位绑死节点，需手动或走一键链复测
 
 ## 安装（摘要）
