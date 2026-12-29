@@ -34,6 +34,14 @@ function postact(d){
  .then(function(j){ var s=Math.round((Date.now()-t0)/1000); var e=document.getElementById("pwm-load"); if(e)e.remove(); alert((j.ok?("完成（"+s+"s）："+(j.out||"ok")):("失败："+(j.err||"unknown")))); location.reload(); })
  .catch(function(e){ var el=document.getElementById("pwm-load"); if(el)el.remove(); alert("请求失败 "+e); });
 }
+function cp(el){
+ var t=(el.getAttribute("data-v")||"").replace(/\r\n/g,"\n");
+ var ta=document.createElement("textarea");ta.value=t;ta.style.position="fixed";ta.style.top="-9999px";
+ document.body.appendChild(ta);ta.focus();ta.select();
+ try{document.execCommand("copy");}catch(e){}
+ ta.remove();
+ var o=el.textContent;el.textContent="已复制✓";setTimeout(function(){el.textContent=o;},1200);
+}
 function psel(id,group){
  var s=document.getElementById(id);
  if(s) postact({op:"select",group:group,node:s.value});

@@ -58,6 +58,10 @@ rules:
   - 域名增删=写内联规则块 + `PUT /configs` 热加载，实测即时生效不断流
   - 槽位"启用"勾选：取消=块内域名改走自动组 pwautog（域名+节点绑定原样保留，重勾即恢复），同样热载零瞬断；
     页顶"更新订阅并测速全部站点槽位"一键链；DIRECT 红✘=直连不能出国(测速按 google 204 判)，属正常语义
+- **使用说明**：显式代理用法页——HTTP/SOCKS5 代理地址、本机 127.0.0.1、DNS 端口、API 地址
+  全部按路由器实况自动渲染（IP 探测 br-lan、端口现读 config 的 mixed-port/external-controller/listen），
+  换网段或改端口此页自动跟变；每行带复制按钮（execCommand 兼容 http 明文），附 git/npm/curl 即用命令块与
+  socks5h 远程解析、QUIC 回落等注意事项
 - **运维**：热加载 / 重启内核 / 开-关透明接管 / 应急暂停（免战牌）/ 清日志
 - **日志**：logread 尾部（logd 内存环 64KB，自动滚动，零 flash 写入）
 

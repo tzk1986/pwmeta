@@ -122,6 +122,7 @@ function index()
 	entry({"admin", "services", "pwmeta", "sites"}, call("page_sites"), "站点绑定", 25).leaf = true
 	entry({"admin", "services", "pwmeta", "ops"}, call("page_ops"), "操作", 30).leaf = true
 	entry({"admin", "services", "pwmeta", "log"}, call("page_log"), "日志", 40).leaf = true
+	entry({"admin", "services", "pwmeta", "guide"}, call("page_guide"), "使用说明", 45).leaf = true
 	entry({"admin", "services", "pwmeta", "panel"}, call("page_panel"), "高级面板", 50).leaf = true
 	entry({"admin", "services", "pwmeta", "act"}, call("act"), nil).leaf = true
 end
@@ -140,6 +141,56 @@ function page_panel()
 	parts[#parts+1] = "<p class='k'>面板由 mihomo external-ui 原生托管（/etc/mihomo/ui，页面在 http 下即用）。若自动带入失效，在面板设置里手填上面两项。"
 		.. "更新面板：跑 /root/dl-zb.sh 后刷新即可，无需重启内核。</p>"
 	page("高级面板", table.concat(parts))
+end
+
+function page_guide()
+	local http = require "luci.http"
+	local function awk1(prog, def)
+		local o = luci.util.trim(luci.util.exec(prog .. " " .. cfgfile .. " 2>/dev/null") or "")
+		if o == "" then o = def end
+		return o
+	end
+	-- 端口全部现读 config,IP 现探测,换网段/改端口此页自动跟变
+	local mp = awk1("awk '/^mixed-port:/{print $2}'", "7890")
+	local ep = awk1("awk -F: '/^external-controller:/{print $NF}'", "9090")
+	local dp = awk1("awk -F: '/^[[:space:]]*listen:/{print $NF;exit}'", "7874")
+	local lanip = luci.util.trim(luci.util.exec("ip -4 addr show dev br-lan scope global 2>/dev/null | awk '/inet /{gsub(\"/.*\",\"\",$2);print $2;exit}'") or "")
+	if lanip == "" then lanip = (http.getenv("HTTP_HOST") or ""):match("^[^:]+") or "" end
+	if lanip == "" then lanip = "路由器LAN的IP" end
+	local h = lanip
+	local pxy = h .. ":" .. mp
+	local parts = {}
+	parts[#parts+1] = "<p class='k'>平时不用配——全屋透明接管已覆盖所有设备 HTTP/HTTPS(80/443)。仅当程序走非 80/443 的端口/协议(SSH、FTP、专用客户端等)，或想单独控制某程序时，才用下面地址显式配代理。<b>下方 IP 与端口已按本机实况自动填写，复制即用；换网段或改 config 端口，此页会自动跟着变。</b></p>"
+	parts[#parts+1] = "<h3>显式代理地址</h3><table><tr><th>用途</th><th>地址</th><th></th></tr>"
+	local function row(name, addr)
+		parts[#parts+1] = "<tr><td class='k'>" .. name .. "</td><td><code>" .. esc(addr) .. "</code></td><td><button type='button' onclick='cp(this)' data-v='" .. esc(addr) .. "'>复制</button></td></tr>"
+	end
+	row("HTTP / HTTPS 代理", "http://" .. pxy)
+	row("SOCKS5 代理", "socks5://" .. pxy)
+	row("路由器本机程序", "http://127.0.0.1:" .. mp)
+	row("DNS（手动指定时）", h .. ":" .. dp)
+	row("API / zashboard 面板", "http://" .. h .. ":" .. ep)
+	parts[#parts+1] = "</table>"
+	parts[#parts+1] = "<p class='k'>" .. mp .. " 为 mixed 混合端口：HTTP 代理与 SOCKS5 共用同一端口，程序按各自支持的方案填即可。"
+		.. "（7892 是透明重定向端口，供接管用，手动代理不填它。）</p>"
+	local pre = {}
+	pre[#pre+1] = "# 临时（当前终端会话）"
+	pre[#pre+1] = "export http_proxy=http://" .. pxy
+	pre[#pre+1] = "export https_proxy=$http_proxy"
+	pre[#pre+1] = "# git（全局）"
+	pre[#pre+1] = "git config --global http.proxy  http://" .. pxy
+	pre[#pre+1] = "git config --global https.proxy http://" .. pxy
+	pre[#pre+1] = "# npm"
+	pre[#pre+1] = "npm config set proxy     http://" .. pxy
+	pre[#pre+1] = "npm config set https-proxy http://" .. pxy
+	pre[#pre+1] = "# 单次验证（应返回 204）"
+	pre[#pre+1] = "curl -x http://" .. pxy .. " http://www.gstatic.com/generate_204"
+	local raw = table.concat(pre, "\n")
+	parts[#parts+1] = "<h3>常见命令行用法（已按实况填好）</h3><button type='button' onclick='cp(this)' data-v='" .. esc(raw) .. "'>复制全部</button><pre>" .. esc(raw) .. "</pre>"
+	parts[#parts+1] = "<h3>注意</h3><p class='k'>① 程序选 SOCKS5 时务必勾选“通过代理解析域名 / Remote DNS / Proxy DNS”（等价 socks5h）：域名交给内核解析才能命中站点绑定与按域名分流；若不勾，程序本地先解析会拿到 fake-ip，可能绕过域名规则。HTTP 代理(CONNECT)本身传域名，无此问题。<br>"
+		.. "② QUIC（UDP/443）已被接管规则 DROP，浏览器自动回落 TCP，网页不受影响；纯走 UDP 的程序请改用显式 HTTP/SOCKS 代理。<br>"
+		.. "③ 本代理端口对整个局域网开放（allow-lan）。多设备共享无碍；若需限制只有部分设备可用，可另配防火墙限源。</p>"
+	page("使用说明", table.concat(parts))
 end
 
 local function yesno(b, y, n) return b and y or n end
