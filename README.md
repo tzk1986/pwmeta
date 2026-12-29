@@ -17,7 +17,7 @@
 | `pwmeta-lan.sh` | `/root/pwmeta-lan.sh` | 接管开关：80/443 REDIRECT→7892、53 DNAT→7874、QUIC DROP；`on/off` 幂等可全还原；off 附带 conntrack 清零防在途连接挂旧口；**DNSIP 运行时从网口自动探测（12-29 起），换网段/新设备免改代码；off 按 :7874 端口匹配删除，旧网段残留规则也能清** |
 | `pwmeta-wd.sh` | `/root/pwmeta-wd.sh` | 看门狗（cron */2 + flock）：3 败先"刷订阅→绿缓存秒切→组测速解钉"，仍死才重启内核 → 6 败撤接管回纯直连 → 2 好自动恢复；另探 7874 fake-ip 功能（连 3 败重启；探测 IP 自动读取，br-lan 无 IP 时跳过不误判）、br-lan 出现 IPv6 全局地址告警一次；面板"应急暂停"立免战牌 |
 | `dl-zb.sh` | `/root/dl-zb.sh` | 下载 zashboard 到 `/etc/mihomo/ui` 作 external-ui |
-| `pwmeta-hc.sh` | 一次性 | 加固：9090 防火墙限源 + dnsmasq 不监听 WAN + 注册每日备份 cron（幂等） |
+| `pwmeta-hc.sh` | 一次性 | 加固：9090 防火墙限源 + dnsmasq 不监听 WAN + 注册每日备份 cron（幂等）；**PC IP 自动取当前 SSH 会话来源、WAN 口按默认路由探测，换网段/新设备免改脚本**（也可参数覆盖：`sh pwmeta-hc.sh [PC-IP] [WAN口]`）；注意 firewall4 设备规则落 nft（`nft list ruleset` 查，`iptables -S` 看不到属正常） |
 | `pwmeta-bk.sh` | `/root/pwmeta-bk.sh` | 每日 3:17 备份 config/providers/面板/脚本，gzip 轮转保留 7 份，自证文件数 |
 | `geo-edit.sh` | 一次性 | 瘦身：GEOIP→IP-CIDR 私域显式清单后删 geoip.metadb（省 8.2MB；勿把 fake-ip 段列入） |
 | `fix-cfg.sh` / `site-init.sh` | 一次性 | 订阅 exclude-filter/健康检查关闭；站点槽位初始化（历史参考，可跳过） |
