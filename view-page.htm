@@ -36,7 +36,8 @@ function postact(d){
  var u=window.location.pathname.replace(/\/(status|proxies|sites|ops|log)$/,"/act");
  var t0=Date.now();
  var ov=document.createElement("div"); ov.id="pwm-load";
- ov.innerHTML="<div><span class=spin></span>正在执行（校验+热加载约5-10s，零瞬断）…</div>";
+ var lt={updchk:"检查在线更新（拉清单比对，约5-20s，不改文件）",upddo:"在线更新（校验→备份→原子替换，失败自动整体回滚，约10-40s）",sub:"拉取全部订阅（约2-5s）",subdelay:"刷新订阅并逐组测速（最长约1分钟）",delay:"组内全节点测速（最长约1分钟）",restart:"重启内核（瞬断2-3s，procd拉起）",reload:"配置热加载（约5-10s，零瞬断）",boot:"切换开机自启（约5-10s）",pause:"应急暂停：先关接管再停内核",resume:"恢复：拉起内核+开接管",logclear:"清空系统日志"};
+ ov.innerHTML="<div><span class=spin></span>正在执行："+(lt[d.op]||"校验+热加载约5-10s，零瞬断")+"…</div>";
  document.body.appendChild(ov);
  fetch(u,{method:"POST",body:f.join("&"),headers:{"Content-Type":"application/x-www-form-urlencoded"}})
  .then(function(r){return r.json()})
