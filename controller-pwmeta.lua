@@ -142,16 +142,23 @@ end
 
 function page_panel()
 	local http = require "luci.http"
-	local host = (http.getenv("HTTP_HOST") or "192.168.11.1"):match("^[^:]+") or "192.168.11.1"
+	local host = (http.getenv("HTTP_HOST") or ""):match("^[^:]+") or ""
+	if host == "" or host:match("^%a") then
+		-- HTTP_HOST 缺失或为主机名时改用 br-lan 实测 IP（网段无关，MT3000/BE3600 通用）
+		local lanip = luci.util.trim(luci.util.exec("ip -4 addr show dev br-lan scope global 2>/dev/null | awk '/inet /{gsub(\"/.*\",\"\",$2);print $2;exit}'") or "")
+		if lanip ~= "" then host = lanip end
+	end
+	if host == "" then host = "路由器LAN的IP" end
 	local api = "http://" .. host .. ":9090"
-	local url = api .. "/ui/?api=" .. api .. "&secret=" .. safe(secret())
+	local url = api .. "/ui/"
 	local parts = {}
-	parts[#parts+1] = "<p><a href='" .. url .. "' target='_blank'><b>&raquo; 打开 zashboard 高级面板（新窗口，API/secret 已自动带入）</b></a></p>"
+	parts[#parts+1] = "<p><a href='" .. url .. "' target='_blank'><b>&raquo; 打开 zashboard 高级面板（新窗口）</b></a></p>"
 	parts[#parts+1] = "<table>"
 	parts[#parts+1] = "<tr><td class='k'>API 地址</td><td>" .. esc(api) .. "</td></tr>"
 	parts[#parts+1] = "<tr><td class='k'>secret</td><td>" .. esc(secret()) .. "</td></tr>"
 	parts[#parts+1] = "</table>"
-	parts[#parts+1] = "<p class='k'>面板由 mihomo external-ui 原生托管（/etc/mihomo/ui，页面在 http 下即用）。若自动带入失效，在面板设置里手填上面两项。"
+	parts[#parts+1] = "<p class='k'>首次打开在面板设置里填一次上面两项，zashboard 自存于浏览器，之后免填。"
+		.. "（secret 不再拼进链接 URL，避免落浏览器历史/Referer。）面板由 mihomo external-ui 原生托管（/etc/mihomo/ui）；"
 		.. "更新面板：跑 /root/dl-zb.sh 后刷新即可，无需重启内核。</p>"
 	page("高级面板", table.concat(parts))
 end
@@ -216,7 +223,7 @@ function page_status()
 	row("mihomo 进程", pid ~= "" and ("运行中 PID " .. pid) or "<b style='color:red'>未运行</b>（须保持接管已关，否则透明规则落空断网）")
 	local ver = api("GET", "/version", nil, 4)
 	row("内核版本", ver and esc(ver.version or "?") .. (ver.meta and " (Meta)" or "") or "API 无响应")
-	row("开机自启", yesno(luci.util.trim(luci.util.exec("/etc/init.d/mihomo enabled && echo 1") or "") == "1", "已启用", "未启用"))
+	-- 自启状态/开关统一放"运维"页，此处不再重复
 	local cnt = tonumber(luci.util.trim(luci.util.exec("iptables -t nat -S PREROUTING 2>/dev/null | grep -c 'to-ports 7892\\|:7874'") or "0")) or 0
 	row("透明接管 (br-lan)", yesno(cnt >= 3, "<b style='color:green'>已开启</b>（劫持规则 " .. cnt .. " 条在位）", "未开启（全网纯直连）"))
 	local fakeip = luci.util.trim(luci.util.exec("awk '/fake-ip-range/{print $2}' " .. cfgfile .. " 2>/dev/null") or "")
@@ -507,8 +514,8 @@ local function use_apply(setA, setS)
 	if setcnt(setA) == 0 or (#sl > 0 and setcnt(setS) == 0) then
 		return false, "自动组与站点组各须至少启用一个订阅源"
 	end
-	local bak = "/tmp/cfg.pre-use"
-	luci.util.exec("cp " .. cfgfile .. " " .. bak)
+	local bak = "/etc/mihomo/backup/cfg.pre-use"
+	luci.util.exec("mkdir -p /etc/mihomo/backup && cp " .. cfgfile .. " " .. bak)
 	local groups = { pwautog = setA }
 	for _, i in ipairs(sl) do groups["pwsite_" .. i] = setS end
 	local ok, msg = apply_uses(groups)
@@ -687,6 +694,29 @@ function act()
 		return
 	end
 	local op = http.formvalue("op") or ""
+	-- 写类操作串行锁:并发双开面板时 config 写/热载互斥(mkdir 原子锁,时间戳超 180s 视为持有者已死自动接管)
+	local wops = {subadd=true, subdel=true, subtoggle=true, site_add=true,
+		site_del=true, slot_add=true, slot_del=true, slot_en=true}
+	local wl = wops[op]
+	if wl then
+		local got = false
+		for _ = 1, 120 do
+			if os.execute("mkdir /tmp/pwmeta-act.d 2>/dev/null") == 0 then
+				got = true
+				break
+			end
+			local ts = tonumber(luci.util.trim(luci.util.exec("cat /tmp/pwmeta-act.d/ts 2>/dev/null") or "")) or 0
+			if ts > 0 and os.time() - ts > 180 then
+				os.execute("rm -rf /tmp/pwmeta-act.d")
+			end
+			os.execute("sleep 0.25")
+		end
+		if not got then
+			http.write('{"ok":false,"err":"另一写操作进行中，请稍候重试"}')
+			return
+		end
+		os.execute("date +%s > /tmp/pwmeta-act.d/ts")
+	end
 	if op == "select" then
 		local g = safe(http.formvalue("group"))
 		local nd = tostring(http.formvalue("node") or ""):gsub("[<>&%z]", "")
@@ -839,14 +869,14 @@ function act()
 		elseif luci.util.trim(luci.util.exec("grep -c '^  " .. name .. ":$' " .. cfgfile) or "0") ~= "0" then
 			http.write('{"ok":false,"err":"名称已存在"}')
 		else
-			local bak = "/tmp/cfg.pre-subadd"
-			luci.util.exec("cp " .. cfgfile .. " " .. bak)
+			local bak = "/etc/mihomo/backup/cfg.pre-subadd"
+			luci.util.exec("mkdir -p /etc/mihomo/backup && cp " .. cfgfile .. " " .. bak)
 			-- BusyBox sed 的 a 不支持多行:用 lua 直接写文件插到 proxy-providers: 行后
 			local sec = table.concat({
 				"  ", name, ":\n",
 				"    type: http\n",
 				"    url: ", url, "\n",
-				"    interval: 86400\n",
+				"    interval: 21600\n",
 				'    exclude-filter: "', "续费|更新订阅|^剩余|^", name, '$"\n',
 				"    path: ./providers/", name, ".yaml\n",
 				"    health-check:\n",
@@ -889,8 +919,8 @@ function act()
 		if luci.util.trim(luci.util.exec("grep -c '^  " .. p .. ":$' " .. cfgfile) or "0") == "0" then
 			http.write('{"ok":false,"err":"源不存在"}')
 		else
-			local bak = "/tmp/cfg.pre-subdel"
-			luci.util.exec("cp " .. cfgfile .. " " .. bak)
+			local bak = "/etc/mihomo/backup/cfg.pre-subdel"
+			luci.util.exec("mkdir -p /etc/mihomo/backup && cp " .. cfgfile .. " " .. bak)
 			-- 删 provider 段(key行起,至下一2空格缩进key)
 			luci.util.exec("awk -v n='" .. p .. "' '$0==\"  \"n\":\"{skip=1;next} skip && /^  [A-Za-z0-9_%-]+:$/{skip=0} skip && /^proxy-groups:|^rules:/{skip=0} skip{next} {print}' " .. cfgfile .. " > /tmp/cfg.tmp && mv /tmp/cfg.tmp " .. cfgfile)
 			local uses = read_uses()
@@ -953,8 +983,8 @@ function act()
 		if n > 20 then
 			http.write('{"ok":false,"err":"槽位已达上限20"}')
 		else
-			local bak = "/tmp/cfg.pre-slot"
-			luci.util.exec("cp " .. cfgfile .. " " .. bak)
+			local bak = "/etc/mihomo/backup/cfg.pre-slot"
+			luci.util.exec("mkdir -p /etc/mihomo/backup && cp " .. cfgfile .. " " .. bak)
 			local setS = site_uses(read_uses())
 			if next(setS) == nil then
 				setS = {}
@@ -981,8 +1011,8 @@ function act()
 			luci.util.trim(luci.util.exec("grep -c '# BEGIN pwsite_" .. i .. "$' " .. cfgfile) or "0") == "0" then
 			http.write('{"ok":false,"err":"槽位不存在"}')
 		else
-			local bak = "/tmp/cfg.pre-slot"
-			luci.util.exec("cp " .. cfgfile .. " " .. bak)
+			local bak = "/etc/mihomo/backup/cfg.pre-slot"
+			luci.util.exec("mkdir -p /etc/mihomo/backup && cp " .. cfgfile .. " " .. bak)
 			if not slot_del_write(i) then
 				luci.util.exec("cp " .. bak .. " " .. cfgfile)
 				http.write('{"ok":false,"err":"改写失败，已回滚"}')
@@ -1005,8 +1035,8 @@ function act()
 			luci.util.trim(luci.util.exec("grep -c '# BEGIN pwsite_" .. i .. "$' " .. cfgfile) or "0") == "0" then
 			http.write('{"ok":false,"err":"槽位不存在"}')
 		else
-			local bak = "/tmp/cfg.pre-sloten"
-			luci.util.exec("cp " .. cfgfile .. " " .. bak)
+			local bak = "/etc/mihomo/backup/cfg.pre-sloten"
+			luci.util.exec("mkdir -p /etc/mihomo/backup && cp " .. cfgfile .. " " .. bak)
 			local from = ck and "pwautog" or ("pwsite_" .. i)
 			local to = ck and ("pwsite_" .. i) or "pwautog"
 			luci.util.exec("sed -i '/# BEGIN pwsite_" .. i .. "$/,/# END pwsite_" .. i .. "$/s/," .. from .. "$/," .. to .. "/' " .. cfgfile)
@@ -1023,4 +1053,5 @@ function act()
 	else
 		http.write('{"ok":false,"err":"unknown op"}')
 	end
+	if wl then os.execute("rm -rf /tmp/pwmeta-act.d") end
 end
