@@ -188,7 +188,7 @@ local function dl_files(sha)
 	if not f then return nil, "update.map 打不开" end
 	local files = {}
 	for line in f:lines() do
-		local src, dest, mode = line:match("^([%w_%-%.]+)|(/[%w_%-%.]+)|([0-7]+)%s*$")
+		local src, dest, mode = line:match("^([%w_%-%.]+)|(/[%w_%-%./]+)|([0-7]+)%s*$")
 		-- 防越界：文件名/路径不含 ..，目标限白名单目录
 		if src and dest and not src:match("%.%.") and not dest:match("%.%.") then
 			local okd = dest:sub(1, 18) == "/usr/lib/lua/luci/" or dest:sub(1, 12) == "/etc/init.d/" or dest:sub(1, 6) == "/root/"
