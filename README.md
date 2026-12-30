@@ -18,7 +18,7 @@
 | `pwmeta-wd.sh` | `/root/pwmeta-wd.sh` | 看门狗（cron */2 + flock）：3 败先"刷订阅→绿缓存秒切→组测速解钉"，仍死才重启内核 → 6 败撤接管回纯直连 → 2 好自动恢复；另探 7874 fake-ip 功能（连 3 败重启；探测 IP 自动读取，br-lan 无 IP 时跳过不误判）、br-lan 出现 IPv6 全局地址告警一次；面板"应急暂停"立免战牌 |
 | `dl-zb.sh` | `/root/dl-zb.sh` | 下载 zashboard 到 `/etc/mihomo/ui` 作 external-ui |
 | `pwmeta-hc.sh` | 一次性 | 加固：9090 防火墙限源 + dnsmasq 不监听 WAN + 注册每日备份 cron（幂等）；**PC IP 自动取当前 SSH 会话来源、WAN 口按默认路由探测，换网段/新设备免改脚本**（也可参数覆盖：`sh pwmeta-hc.sh [PC-IP] [WAN口]`）；注意 firewall4 设备规则落 nft（`nft list ruleset` 查，`iptables -S` 看不到属正常） |
-| `pwmeta-bk.sh` | `/root/pwmeta-bk.sh` | 每日 3:17 备份 config/providers/面板/脚本，gzip 轮转保留 7 份，自证文件数 |
+| `pwmeta-bk.sh` | `/root/pwmeta-bk.sh` | 每日 3:17 备份 config/providers/cache.db(槽位绑节点记忆)/面板/脚本，gzip 轮转保留 7 份，自证文件数；内核二进制与 geoip.metadb 单独 md5-gated 存一份（变更才重存） |
 | `geo-edit.sh` | 一次性 | **（12-29 口径反转，仅存历史）**旧版删 geoip.metadb 瘦身——结果微信/小程序等按裸 IP 连国内云的流量全漏兜底走节点（实测直连省 4.8s/次），已恢复 GEOIP,CN,DIRECT + metadb（8.6MB 必要文件勿删）；IP-CIDR 私域清单保留 |
 | `fix-cfg.sh` / `site-init.sh` | 一次性 | 订阅 exclude-filter/健康检查关闭；站点槽位初始化（历史参考，可跳过） |
 | `slot-test.lua` | 测试用 | 槽位增删逻辑干跑脚本 |
@@ -65,7 +65,11 @@ rules:
   全部按路由器实况自动渲染（IP 探测 br-lan、端口现读 config 的 mixed-port/external-controller/listen），
   换网段或改端口此页自动跟变；每行带复制按钮（execCommand 兼容 http 明文），附 git/npm/curl 即用命令块与
   socks5h 远程解析、QUIC 回落等注意事项
-- **运维**：热加载 / 重启内核 / 开-关透明接管 / 应急暂停（免战牌）/ 清日志
+- **运维**：热加载 / 重启内核 / 开-关透明接管 / 应急暂停（免战牌）/ 开机自启持久关-开 / 清日志
+- **高级面板**：zashboard 链接只带 API 不带 secret（12-30 起，防落浏览器历史/Referer）；
+  API/secret 在面板页展示，首次打开手填一次，zashboard 自存浏览器
+- **写操作串行锁**（12-30）：站点/订阅/槽位类 act 操作经 `/tmp/pwmeta-act.d` mkdir 原子锁互斥，
+  等待上限 30s，持锁者崩溃由 180s 时间戳自动接管；回滚备份点 `/etc/mihomo/backup/cfg.pre-*`（重启不丢）
 - **日志**：logread 尾部（logd 内存环 64KB，自动滚动，零 flash 写入）
 
 ## 已知坑（v1.19.36 实测）
@@ -81,6 +85,9 @@ rules:
 9. `mihomo -t` 阶段 select 组 `proxies:` 显式列 provider 节点名会报 `'xxx' not found`（-t 时 provider 成员集未解析）→ 站点槽正确姿势：组里只列 `DIRECT`，起服后 `PUT /proxies/{槽}` 绑节点（store-selected 持久，重启记忆）——面板增槽逻辑即按此实现
 10. `PUT /configs` 热载必须带 JSON body（如 `{"path":"/etc/mihomo/config.yaml"}`），空 body 回 400；config 里 secret 若带引号，取用时 `tr -d '"'` 去引号再拼 Bearer，否则 401
 11. 分流完整性：只有域名清单不够——微信/QQ/小程序大量**按裸 IP 直连国内云**（腾讯云/联通段等），无 GEOIP,CN,DIRECT 时全部漏进 MATCH 走节点（实测一次 4.8s vs 直连 0.02s）。geoip.metadb 属必要文件，瘦身勿动
+12. `bind-address` **不支持逗号多地址**（v1.19.36 实测）：`"LAN_IP,127.0.0.1"` 会让 redir/tproxy/mixed 全部起不来（`lookup ...: no such host`），单值 `*` 才稳；WAN 暴露面靠 fw4 input 默认 drop 兜底（实测 input_wan 无 22/80/443 放行，无需额外规则）
+13. BusyBox `sleep` 不支持小数（`sleep 0.25` 报 invalid number 且调用失败不阻塞）——等待循环用 `sleep 1`
+14. LuCI `call` 型 leaf 端点仍要登录会话：设备侧 curl 匿名 POST `/act` 返回登录页 HTML 而非 JSON；act 功能验证须浏览器（登录态）点验，或跑底层等价命令链
 
 ## 安装（摘要）
 
