@@ -1,0 +1,10 @@
+# pwmeta 在线更新清单: 仓库文件名|设备目标路径|权限
+# 仅列脚本与面板件; config/订阅/secret/内核二进制/geoip 一律不在此列(在线更新绝不触碰)
+controller-pwmeta.lua|/usr/lib/lua/luci/controller/pwmeta.lua|644
+view-page.htm|/usr/lib/lua/luci/view/pwmeta/page.htm|644
+mihomo-init|/etc/init.d/mihomo|755
+pwmeta-lan-init|/etc/init.d/pwmeta-lan|755
+pwmeta-lan.sh|/root/pwmeta-lan.sh|755
+pwmeta-wd.sh|/root/pwmeta-wd.sh|755
+pwmeta-bk.sh|/root/pwmeta-bk.sh|755
+dl-zb.sh|/root/dl-zb.sh|755

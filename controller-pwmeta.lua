@@ -141,6 +141,82 @@ local function page(title, body)
 	luci.template.render("pwmeta/page", { title = title, body = body, pwm_tk = token() })
 end
 
+-- ===== 在线更新 =====
+-- 链：GitHub API 取 main 最新 sha → jsdelivr 按 @sha 定址拉 update.map 及清单文件到 /tmp
+-- → 全部过语法校验才动手 → 现网文件备份(/etc/mihomo/backup/upd-时间戳,留3份)
+-- → 逐文件 cp临时+mv 原子替换+md5复核，任一失败=已装的全体回滚(新文件则删除)
+-- → 成功：清 /tmp 下载包、写 /etc/pwmeta-version、清 LuCI 索引缓存。config/内核/geoip 绝不动。
+local repo = "tzk1986/pwmeta"
+local verfile = "/etc/pwmeta-version"
+local upddir = "/tmp/pwmeta-upd"
+
+-- 下载：先直连，失败走本机 mixed 代理 7890（海外域直连不通属常态）
+local function wfetch(url, dest, mto)
+	local q = "'" .. url:gsub("'", "") .. "'"
+	local pre = "curl -sf -m " .. (mto or 20) .. " -o "
+	if luci.util.trim(luci.util.exec(pre .. dest .. " " .. q .. " 2>/dev/null && echo 1") or "") == "1" then
+		return true
+	end
+	return luci.util.trim(luci.util.exec(pre .. dest .. " -x http://127.0.0.1:7890 " .. q .. " 2>/dev/null && echo 1") or "") == "1"
+end
+
+local function fmd5(p)
+	return luci.util.trim(luci.util.exec("md5sum '" .. p .. "' 2>/dev/null | cut -d' ' -f1") or "")
+end
+
+local function latest_sha()
+	luci.util.exec("mkdir -p " .. upddir)
+	if not wfetch("https://api.github.com/repos/" .. repo .. "/commits/main?per_page=1", upddir .. "/gh.json", 15) then
+		return nil, "取最新版本号失败：GitHub API 直连与代理均不可达（先确认内核/代理在跑）"
+	end
+	local f = io.open(upddir .. "/gh.json", "r")
+	local js = f and f:read("*a") or ""
+	if f then f:close() end
+	-- commits 响应首个 "sha" 即该 commit 值
+	local sha = js:match('"sha"%s*:%s*"(%x+)"')
+	if not sha or #sha ~= 40 then return nil, "版本号解析失败（API 响应异常）" end
+	return sha
+end
+
+-- 拉清单+全部文件到 upddir；返回 files 数组或 nil,err
+local function dl_files(sha)
+	luci.util.exec("rm -rf " .. upddir .. " && mkdir -p " .. upddir)
+	if not wfetch("https://cdn.jsdelivr.net/gh/" .. repo .. "@" .. sha .. "/update.map", upddir .. "/update.map", 20) then
+		return nil, "下载 update.map 失败（jsdelivr 不可达？）"
+	end
+	local f = io.open(upddir .. "/update.map", "r")
+	if not f then return nil, "update.map 打不开" end
+	local files = {}
+	for line in f:lines() do
+		local src, dest, mode = line:match("^([%w_%-%.]+)|(/[%w_%-%.]+)|([0-7]+)%s*$")
+		-- 防越界：文件名/路径不含 ..，目标限白名单目录
+		if src and dest and not src:match("%.%.") and not dest:match("%.%.") then
+			local okd = dest:sub(1, 18) == "/usr/lib/lua/luci/" or dest:sub(1, 12) == "/etc/init.d/" or dest:sub(1, 6) == "/root/"
+			if okd then files[#files+1] = { src = src, dest = dest, mode = mode } end
+		end
+	end
+	f:close()
+	if #files == 0 then return nil, "update.map 为空或格式不合法" end
+	for _, it in ipairs(files) do
+		if not wfetch("https://cdn.jsdelivr.net/gh/" .. repo .. "@" .. sha .. "/" .. it.src, upddir .. "/" .. it.src, 30) then
+			return nil, "下载失败：" .. it.src
+		end
+	end
+	return files
+end
+
+local function check_file(it)
+	local p = upddir .. "/" .. it.src
+	if it.src:match("%.lua$") then
+		return luci.util.trim(luci.util.exec("lua -e 'print(loadfile(\"" .. p .. "\") and 1 or 0)' 2>/dev/null") or "") == "1"
+	elseif it.src:match("%.sh$") or it.dest:sub(1, 12) == "/etc/init.d/" then
+		return luci.util.trim(luci.util.exec("sh -n '" .. p .. "' 2>&1") or "") == ""
+	end
+	-- htm 等模板：非空即过
+	local sz = tonumber(luci.util.trim(luci.util.exec("wc -c < '" .. p .. "' 2>/dev/null") or "0")) or 0
+	return sz > 100
+end
+
 function index()
 	if not nixio.fs.access(cfgfile) then return end
 	local e
@@ -691,6 +767,16 @@ function page_ops()
 		"<button type='button' onclick=\"postact({op:'boot',v:'off'})\">持久关（纯直连+重启不恢复）</button> " ..
 		"<button type='button' onclick=\"postact({op:'boot',v:'on'})\">持久开（恢复自启+接管）</button> " ..
 		"<span class='k'>关=在应急暂停基础上再禁用自启，看门狗同步静默；开=恢复默认全自动</span>")
+	local ovr = luci.util.trim(nixio.fs.readfile(verfile) or "")
+	if ovr == "" then
+		ovr = "未记录(旧版部署)"
+	elseif #ovr == 40 then
+		ovr = ovr:sub(1, 12) .. "…"
+	end
+	row("在线更新", "当前版本: <b>" .. esc(ovr) .. "</b>（源 github.com/" .. repo .. " main，只更脚本/面板，config/订阅/内核不动）<br>" ..
+		"<button type='button' onclick=\"postact({op:'updchk'})\">检查更新</button> " ..
+		"<button type='button' onclick=\"postact({op:'upddo'})\">立即更新</button> " ..
+		"<span class='k'>流程：定 sha 拉包→语法校验→备份→原子替换→失败整体回滚→成功清下载包。更新后刷新本页生效，无需重启内核</span>")
 	row("清理日志", "<button type='button' onclick=\"postact({op:'logclear'})\">清空 logread</button>")
 	parts[#parts+1] = "</table>"
 	page("操作", table.concat(parts))
@@ -712,7 +798,7 @@ function act()
 	local op = http.formvalue("op") or ""
 	-- 写类操作串行锁:并发双开面板时 config 写/热载互斥(mkdir 原子锁,时间戳超 180s 视为持有者已死自动接管)
 	local wops = {subadd=true, subdel=true, subtoggle=true, site_add=true,
-		site_del=true, slot_add=true, slot_del=true, slot_en=true}
+		site_del=true, slot_add=true, slot_del=true, slot_en=true, updchk=true, upddo=true}
 	local wl = wops[op]
 	if wl then
 		local got = false
@@ -1064,6 +1150,100 @@ function act()
 				apic("PUT", "/configs?path=" .. cfgfile, "{}", 20)
 				http.write('{"ok":false,"err":"校验或热载失败(' .. jstr(code) .. ')，已回滚"}')
 			end
+		end
+	elseif op == "updchk" then
+		local sha, err = latest_sha()
+		if not sha then
+			http.write('{"ok":false,"err":"' .. jstr(err) .. '"}')
+		else
+			local files, e2 = dl_files(sha)
+			if not files then
+				luci.util.exec("rm -rf " .. upddir)
+				http.write('{"ok":false,"err":"' .. jstr(e2) .. '"}')
+			else
+				local names = {}
+				for _, it in ipairs(files) do
+					if fmd5(upddir .. "/" .. it.src) ~= fmd5(it.dest) then names[#names+1] = it.src end
+				end
+				luci.util.exec("rm -rf " .. upddir)
+				local cur = luci.util.trim(nixio.fs.readfile(verfile) or "")
+				local head = "最新 " .. sha:sub(1, 12) .. "，当前 " .. (cur ~= "" and cur:sub(1, 12) or "未记录") .. "："
+				if #names == 0 then
+					http.write('{"ok":true,"out":"' .. jstr(head .. "线上文件内容一致，无需更新") .. '"}')
+				else
+					http.write('{"ok":true,"out":"' .. jstr(head .. "变更 " .. #names .. " 个文件: " .. table.concat(names, ", ") .. "。点\"立即更新\"执行") .. '"}')
+				end
+			end
+		end
+	elseif op == "upddo" then
+		local sha, err = latest_sha()
+		local outmsg, errmsg = nil, err
+		if sha then
+			local files = dl_files(sha)
+			if not files then
+				errmsg = "拉取更新包失败"
+			else
+				local changed = {}
+				for _, it in ipairs(files) do
+					if fmd5(upddir .. "/" .. it.src) ~= fmd5(it.dest) then changed[#changed+1] = it end
+				end
+				if #changed == 0 then
+					nixio.fs.writefile(verfile, sha)
+					outmsg = "线上文件已是最新(" .. sha:sub(1, 12) .. ")，仅补记版本号"
+				else
+					local bad = nil
+					for _, it in ipairs(changed) do
+						if not check_file(it) then bad = it.src break end
+					end
+					if bad then
+						errmsg = "语法校验未通过：" .. bad .. "，未改动任何线上文件"
+					else
+						local bk = "/etc/mihomo/backup/upd-" .. os.date("%Y%m%d-%H%M%S")
+						luci.util.exec("mkdir -p " .. bk .. " && ls -dt /etc/mihomo/backup/upd-* 2>/dev/null | tail -n +4 | xargs rm -rf 2>/dev/null")
+						for _, it in ipairs(changed) do
+							if nixio.fs.access(it.dest) then
+								luci.util.exec("cp -p '" .. it.dest .. "' '" .. bk .. "/" .. it.src .. "'")
+							end
+						end
+						local installed, failit = {}, nil
+						for _, it in ipairs(changed) do
+							local src = upddir .. "/" .. it.src
+							local tmp = it.dest .. ".pwmupd"
+							local got = luci.util.trim(luci.util.exec("cp '" .. src .. "' '" .. tmp .. "' && chmod " .. it.mode .. " '" .. tmp .. "' && mv -f '" .. tmp .. "' '" .. it.dest .. "' && md5sum '" .. it.dest .. "' | cut -d' ' -f1") or "")
+							if got == fmd5(src) then
+								installed[#installed+1] = it
+							else
+								failit = it
+								break
+							end
+						end
+						if failit then
+							-- 整体回滚：有备份还原备份，新装文件删除
+							for _, it in ipairs(installed) do
+								if nixio.fs.access(bk .. "/" .. it.src) then
+									luci.util.exec("cp -f '" .. bk .. "/" .. it.src .. "' '" .. it.dest .. "'")
+								else
+									luci.util.exec("rm -f '" .. it.dest .. "'")
+								end
+							end
+							luci.util.exec("rm -f '" .. failit.dest .. ".pwmupd'")
+							errmsg = "安装失败(" .. failit.src .. ")，已整体恢复更新前状态，可继续使用；备份留存 " .. bk
+						else
+							local ns = {}
+							for _, it in ipairs(changed) do ns[#ns+1] = it.src end
+							nixio.fs.writefile(verfile, sha)
+							luci.util.exec("rm -f /tmp/luci-indexcache*")
+							outmsg = "已更新 " .. #changed .. " 个文件 -> " .. sha:sub(1, 12) .. "（" .. table.concat(ns, ", ") .. "）。刷新本页生效，内核无需重启；备份 " .. bk
+						end
+					end
+				end
+				luci.util.exec("rm -rf " .. upddir)
+			end
+		end
+		if outmsg then
+			http.write('{"ok":true,"out":"' .. jstr(outmsg) .. '"}')
+		else
+			http.write('{"ok":false,"err":"' .. jstr(errmsg or "更新失败") .. '"}')
 		end
 	else
 		http.write('{"ok":false,"err":"unknown op"}')
