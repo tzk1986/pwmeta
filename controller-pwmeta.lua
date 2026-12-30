@@ -661,6 +661,13 @@ function page_ops()
 		"<button type='button' onclick=\"postact({op:'takeover',v:'off'})\">关闭回纯直连</button>")
 	row("应急暂停", "<button type='button' onclick=\"postact({op:'pause'})\">接管关+内核停（纯直连态）</button> " ..
 		"<button type='button' onclick=\"postact({op:'resume'})\">恢复内核+接管</button> <span class='k'>铁律：停内核前必先关接管，本按钮已按序封装</span>")
+	local ob1 = tonumber(luci.util.trim(luci.util.exec("ls /etc/rc.d/ 2>/dev/null | grep -c mihomo") or "0")) or 0
+	local ob2 = tonumber(luci.util.trim(luci.util.exec("ls /etc/rc.d/ 2>/dev/null | grep -c pwmeta-lan") or "0")) or 0
+	row("开机自启", badge(ob1 >= 1, "内核自启:开", "内核自启:关(持久关态)") .. " ｜ " ..
+		badge(ob2 >= 1, "接管自启:开", "接管自启:关") .. "<br>" ..
+		"<button type='button' onclick=\"postact({op:'boot',v:'off'})\">持久关（纯直连+重启不恢复）</button> " ..
+		"<button type='button' onclick=\"postact({op:'boot',v:'on'})\">持久开（恢复自启+接管）</button> " ..
+		"<span class='k'>关=在应急暂停基础上再禁用自启，看门狗同步静默；开=恢复默认全自动</span>")
 	row("清理日志", "<button type='button' onclick=\"postact({op:'logclear'})\">清空 logread</button>")
 	parts[#parts+1] = "</table>"
 	page("操作", table.concat(parts))
@@ -780,6 +787,15 @@ function act()
 		local v = http.formvalue("v") == "on" and "on" or "off"
 		local out = luci.util.exec("rm -f /tmp/pwmeta-wd.manual; sh " .. lan .. " " .. v .. " 2>&1; conntrack -F 2>/dev/null") or ""
 		http.write('{"ok":true,"out":"' .. jstr(out) .. '"}')
+	elseif op == "boot" then
+		local v = http.formvalue("v") == "on" and "on" or "off"
+		if v == "off" then
+			local out = luci.util.exec("echo 1 > /tmp/pwmeta-wd.manual; sh " .. lan .. " off 2>&1; conntrack -F 2>&1; /etc/init.d/mihomo stop 2>&1; /etc/init.d/mihomo disable 2>&1; /etc/init.d/pwmeta-lan disable 2>&1") or ""
+			http.write('{"ok":true,"out":"已持久关：纯直连+禁用自启，重启后不恢复。' .. jstr(out) .. '"}')
+		else
+			luci.util.exec("/etc/init.d/mihomo enable 2>&1; /etc/init.d/pwmeta-lan enable 2>&1; /etc/init.d/mihomo start 2>&1; sleep 3; sh " .. lan .. " on >/dev/null 2>&1; conntrack -F 2>/dev/null; rm -f /tmp/pwmeta-wd.manual")
+			http.write('{"ok":true,"out":"已持久开：自启+内核+全屋接管全部恢复"}')
+		end
 	elseif op == "pause" then
 		-- 先立看门狗免战牌，再按铁律 off->stop（否则 wd 会把"应急暂停"判成故障拉活）
 		local out = luci.util.exec("echo 1 > /tmp/pwmeta-wd.manual; sh " .. lan .. " off 2>&1; conntrack -F 2>&1; /etc/init.d/mihomo stop 2>&1") or ""

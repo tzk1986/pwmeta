@@ -26,9 +26,10 @@
 <script>
 var PWM_TK='<%=pwm_tk%>';
 function postact(d){
- var m={select:"切换到节点",delay:"组内全节点测速",sub:"拉取全部订阅",reload:"配置热加载(实测零瞬断)",restart:"重启内核(瞬断2-3s)",takeover:"切换透明接管",pause:"暂停(回纯直连)",resume:"恢复(内核+接管)",logclear:"清空日志",site_add:"添加站点域名(热载生效)",site_del:"移除站点域名(热载生效)",subtoggle:"切换订阅源启用(热载生效)",subadd:"添加新订阅源",subdel:"删除订阅源(不可恢复)",slot_add:"新增站点槽位(热载零瞬断)",slot_del:"删除槽位(该槽全部域名一并移除,不可恢复)"};
+ var m={select:"切换到节点",delay:"组内全节点测速",sub:"拉取全部订阅",reload:"配置热加载(实测零瞬断)",restart:"重启内核(瞬断2-3s)",takeover:"切换透明接管",pause:"暂停(回纯直连)",resume:"恢复(内核+接管)",logclear:"清空日志",site_add:"添加站点域名(热载生效)",site_del:"移除站点域名(热载生效)",subtoggle:"切换订阅源启用(热载生效)",subadd:"添加新订阅源",subdel:"删除订阅源(不可恢复)",slot_add:"新增站点槽位(热载零瞬断)",slot_del:"删除槽位(该槽全部域名一并移除,不可恢复)",boot:"切换开机自启"};
  if(d.op=="takeover"&&d.v=="off") m.takeover="关闭透明接管(回纯直连)";
  if(d.op=="takeover"&&d.v=="on") m.takeover="开启全屋透明接管";
+ if(d.op=="boot") m.boot=(d.v=="off")?"持久关闭：回纯直连+禁用开机自启(重启后也不翻墙,可随时持久开恢复)":"持久开启：恢复自启+内核+全屋接管(约5-10s)";
  if(d.op=="select"&&String(d.group).indexOf("pwsite_")==0) m.select="站点槽位换绑节点(热切零瞬断)";
  if(!confirm("确认："+(m[d.op]||d.op)+" ？")) return;
  var f=["token="+PWM_TK]; for(var k in d) f.push(k+"="+encodeURIComponent(d[k]));

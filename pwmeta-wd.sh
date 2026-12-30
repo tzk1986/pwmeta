@@ -19,6 +19,8 @@ fi
 
 # 面板"应急暂停"立免战牌: 用户主动暂停期间 wd 完全静默
 [ -f $S.manual ] && exit 0
+# "持久关"禁用自启后: /tmp 免战牌不跨重启,以 rc.d 链为准——服务被 disable 期间看门狗不保活
+ls /etc/rc.d/ 2>/dev/null | grep -q mihomo || exit 0
 fail=$(cat $S.fail 2>/dev/null || echo 0)
 good=$(cat $S.good 2>/dev/null || echo 0)
 wtoff=$(cat $S.off 2>/dev/null || echo 0)
