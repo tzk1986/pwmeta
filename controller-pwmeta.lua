@@ -150,14 +150,15 @@ local repo = "tzk1986/pwmeta"
 local verfile = "/etc/pwmeta-version"
 local upddir = "/tmp/pwmeta-upd"
 
--- 下载：先直连，失败走本机 mixed 代理 7890（海外域直连不通属常态）
+-- 下载：先走本机 mixed 代理 7890（GitHub/jsdelivr 皆境外，墙内直连必挂满超时属常态），
+-- 代理不通再退直连（换网段/内核未起时仍可能直连可达海外 CDN 的环境兜底）
 local function wfetch(url, dest, mto)
 	local q = "'" .. url:gsub("'", "") .. "'"
-	local pre = "curl -sf -m " .. (mto or 20) .. " -o "
-	if luci.util.trim(luci.util.exec(pre .. dest .. " " .. q .. " 2>/dev/null && echo 1") or "") == "1" then
+	local pre = "curl -sf -m " .. (mto or 15) .. " -o "
+	if luci.util.trim(luci.util.exec(pre .. dest .. " -x http://127.0.0.1:7890 " .. q .. " 2>/dev/null && echo 1") or "") == "1" then
 		return true
 	end
-	return luci.util.trim(luci.util.exec(pre .. dest .. " -x http://127.0.0.1:7890 " .. q .. " 2>/dev/null && echo 1") or "") == "1"
+	return luci.util.trim(luci.util.exec(pre .. dest .. " " .. q .. " 2>/dev/null && echo 1") or "") == "1"
 end
 
 local function fmd5(p)
@@ -1218,7 +1219,8 @@ function act()
 							end
 						end
 						if failit then
-							-- 整体回滚：有备份还原备份，新装文件删除
+							-- 整体回滚：有备份还原、新装删除；含失败件本身(若其 mv 已落位则一并还原)
+							installed[#installed+1] = failit
 							for _, it in ipairs(installed) do
 								if nixio.fs.access(bk .. "/" .. it.src) then
 									luci.util.exec("cp -f '" .. bk .. "/" .. it.src .. "' '" .. it.dest .. "'")
