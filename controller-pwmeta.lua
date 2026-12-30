@@ -179,25 +179,35 @@ local function latest_sha()
 	return sha
 end
 
+-- 解析 update.map：仓库文件|设备路径|权限[|期望md5]
+local function parse_map(p)
+	local f = io.open(p, "r")
+	if not f then return nil end
+	local files = {}
+	for line in f:lines() do
+		-- 第4列 md5 可选：有则 updchk 免下载快比
+		local src, dest, mode, md5 = line:match("^([%w_%-%.]+)|(/[%w_%-%./]+)|([0-7]+)|([0-9a-fA-F]+)%s*$")
+		if not src then
+			src, dest, mode = line:match("^([%w_%-%.]+)|(/[%w_%-%./]+)|([0-7]+)%s*$")
+		end
+		-- 防越界：文件名/路径不含 ..，目标限白名单目录
+		if src and dest and not src:match("%.%.") and not dest:match("%.%.") then
+			local okd = dest:sub(1, 18) == "/usr/lib/lua/luci/" or dest:sub(1, 12) == "/etc/init.d/" or dest:sub(1, 6) == "/root/"
+			if okd then files[#files+1] = { src = src, dest = dest, mode = mode, md5 = md5 } end
+		end
+	end
+	f:close()
+	return files
+end
+
 -- 拉清单+全部文件到 upddir；返回 files 数组或 nil,err
 local function dl_files(sha)
 	luci.util.exec("rm -rf " .. upddir .. " && mkdir -p " .. upddir)
 	if not wfetch("https://cdn.jsdelivr.net/gh/" .. repo .. "@" .. sha .. "/update.map", upddir .. "/update.map", 20) then
 		return nil, "下载 update.map 失败（jsdelivr 不可达？）"
 	end
-	local f = io.open(upddir .. "/update.map", "r")
-	if not f then return nil, "update.map 打不开" end
-	local files = {}
-	for line in f:lines() do
-		local src, dest, mode = line:match("^([%w_%-%.]+)|(/[%w_%-%./]+)|([0-7]+)%s*$")
-		-- 防越界：文件名/路径不含 ..，目标限白名单目录
-		if src and dest and not src:match("%.%.") and not dest:match("%.%.") then
-			local okd = dest:sub(1, 18) == "/usr/lib/lua/luci/" or dest:sub(1, 12) == "/etc/init.d/" or dest:sub(1, 6) == "/root/"
-			if okd then files[#files+1] = { src = src, dest = dest, mode = mode } end
-		end
-	end
-	f:close()
-	if #files == 0 then return nil, "update.map 为空或格式不合法" end
+	local files = parse_map(upddir .. "/update.map")
+	if not files or #files == 0 then return nil, "update.map 为空或格式不合法" end
 	for _, it in ipairs(files) do
 		if not wfetch("https://cdn.jsdelivr.net/gh/" .. repo .. "@" .. sha .. "/" .. it.src, upddir .. "/" .. it.src, 30) then
 			return nil, "下载失败：" .. it.src
@@ -1170,15 +1180,34 @@ function act()
 		if not sha then
 			http.write('{"ok":false,"err":"' .. jstr(err) .. '"}')
 		else
-			local files, e2 = dl_files(sha)
+			-- 快比：清单带 md5 列时只拉清单+本地对拍，不下载文件（检查更新 36s→几秒）
+			local names, files, e2, fast = {}, nil, "拉 update.map 失败", false
+			if wfetch("https://cdn.jsdelivr.net/gh/" .. repo .. "@" .. sha .. "/update.map", upddir .. "/update.map", 20) then
+				files = parse_map(upddir .. "/update.map")
+				if files and #files > 0 then
+					fast = true
+					for _, it in ipairs(files) do
+						if not it.md5 then fast = false break end
+					end
+					if fast then
+						for _, it in ipairs(files) do
+							if fmd5(it.dest) ~= it.md5 then names[#names+1] = it.src end
+						end
+					end
+				end
+			end
+			if not fast then
+				files, e2 = dl_files(sha)
+				if files then
+					for _, it in ipairs(files) do
+						if fmd5(upddir .. "/" .. it.src) ~= fmd5(it.dest) then names[#names+1] = it.src end
+					end
+				end
+			end
 			if not files then
 				luci.util.exec("rm -rf " .. upddir)
 				http.write('{"ok":false,"err":"' .. jstr(e2) .. '"}')
 			else
-				local names = {}
-				for _, it in ipairs(files) do
-					if fmd5(upddir .. "/" .. it.src) ~= fmd5(it.dest) then names[#names+1] = it.src end
-				end
 				local nver = repo_ver(sha)
 				luci.util.exec("rm -rf " .. upddir)
 				local cur = luci.util.trim(nixio.fs.readfile(verfile) or "")

@@ -22,7 +22,7 @@
 | `geo-edit.sh` | 一次性 | **（12-29 口径反转，仅存历史）**旧版删 geoip.metadb 瘦身——结果微信/小程序等按裸 IP 连国内云的流量全漏兜底走节点（实测直连省 4.8s/次），已恢复 GEOIP,CN,DIRECT + metadb（8.6MB 必要文件勿删）；IP-CIDR 私域清单保留 |
 | `fix-cfg.sh` | 一次性 | 订阅 exclude-filter/健康检查关闭（历史参考，可跳过）；站点槽位初始化脚本已因含真实绑定域名于 3ead461 移出仓库 |
 | `slot-test.lua` / `slot-test2.lua` | 测试用 | 槽位增删逻辑干跑脚本 / write_cfg 原子写+subadd 插入索引修复的隔离实跑副本 |
-| `update.map` | `/tmp`（仅拉取用，不落位） | **在线更新清单**：`仓库文件|设备目标路径|权限` 八行（controller/view/mihomo-init/pwmeta-lan-init/pwmeta-lan.sh/pwmeta-wd.sh/pwmeta-bk.sh/dl-zb.sh）。面板"立即更新"按此定址拉包；**config/订阅/secret/内核二进制/geoip 一律不在列，在线更新绝不触碰**。增删受更文件只改本表即可，无需动代码 |
+| `update.map` | `/tmp`（仅拉取用，不落位） | **在线更新清单**：`仓库文件|设备目标路径|权限` 八行（controller/view/mihomo-init/pwmeta-lan-init/pwmeta-lan.sh/pwmeta-wd.sh/pwmeta-bk.sh/dl-zb.sh）。面板"立即更新"按此定址拉包；**config/订阅/secret/内核二进制/geoip 一律不在列，在线更新绝不触碰**。增删受更文件只改本表即可，无需动代码。**第 4 列为可选的期望 md5**（`git show HEAD:文件 | md5sum` 取得）：全部行带齐时"检查更新"只拉清单本地对拍、不下载文件（36s→约 3-10s）；缺列自动回退逐件下载比对的老逻辑 |
 | `VERSION` | 随更新拉取（不落位） | 人类可读版本号（如 `v1.0.2`）；发版时与 tag 一起 bump。面板徽章/弹窗显示用它，`/etc/pwmeta-version` 记录格式 `<完整sha> <版本号>`（旧格式纯 sha 也兼容显示） |
 
 ## config.yaml 关键设计
@@ -93,6 +93,7 @@ rules:
 13. BusyBox `sleep` 不支持小数（`sleep 0.25` 报 invalid number 且调用失败不阻塞）——等待循环用 `sleep 1`
 14. LuCI `call` 型 leaf 端点仍要登录会话：设备侧 curl 匿名 POST `/act` 返回登录页 HTML 而非 JSON；act 功能验证须浏览器（登录态）点验，或跑底层等价命令链
 15. `update.map` 解析的目标路径正则字符类**必须含 `/`**（`(/[%w_%-%./]+)`）——漏了会把 `/usr/lib/...` 截成 `/usr`、全部命中路径白名单拒收、报"清单空/格式不合法"；且 controller 自身在 map 内，坏底座无法自更（鸡生蛋），修好后须再手工铺一次干净版才能启用自升级通道
+16. `update.map` 加 md5 列有**先后次序**：必须先把支持 4 列解析的 controller 铺到设备，再把 map 改成 4 列——旧 controller 的正则只认 3 列，见 4 列会整行失配报"清单空/格式不合法"（又一次鸡生蛋）。改了 map 内受更文件记得同步重算该行 md5，忘改只会让"检查更新"虚报变更、装时按实际内容纠偏（"已是最新仅补记"），无害但误导
 
 ## 安装（摘要）
 
