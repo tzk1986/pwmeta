@@ -206,6 +206,16 @@ local function dl_files(sha)
 	return files
 end
 
+-- 读仓库 VERSION 文件取人类可读版本号（静默失败返回""，绝不挡更新主流程）
+local function repo_ver(sha)
+	local p = upddir .. "/VERSION"
+	if not wfetch("https://cdn.jsdelivr.net/gh/" .. repo .. "@" .. sha .. "/VERSION", p, 10) then
+		return ""
+	end
+	local s = luci.util.trim(nixio.fs.readfile(p) or "")
+	return s:match("^[vV]?[0-9][0-9A-Za-z%.%+%-]*") or ""
+end
+
 local function check_file(it)
 	local p = upddir .. "/" .. it.src
 	if it.src:match("%.lua$") then
@@ -769,8 +779,11 @@ function page_ops()
 		"<button type='button' onclick=\"postact({op:'boot',v:'on'})\">持久开（恢复自启+接管）</button> " ..
 		"<span class='k'>关=在应急暂停基础上再禁用自启，看门狗同步静默；开=恢复默认全自动</span>")
 	local ovr = luci.util.trim(nixio.fs.readfile(verfile) or "")
+	local osha, over = ovr:match("^(%x+)%s+(.+)$")
 	if ovr == "" then
 		ovr = "未记录(旧版部署)"
+	elseif over then
+		ovr = over .. "（" .. osha:sub(1, 8) .. "）"
 	elseif #ovr == 40 then
 		ovr = ovr:sub(1, 12) .. "…"
 	end
@@ -1166,9 +1179,12 @@ function act()
 				for _, it in ipairs(files) do
 					if fmd5(upddir .. "/" .. it.src) ~= fmd5(it.dest) then names[#names+1] = it.src end
 				end
+				local nver = repo_ver(sha)
 				luci.util.exec("rm -rf " .. upddir)
 				local cur = luci.util.trim(nixio.fs.readfile(verfile) or "")
-				local head = "最新 " .. sha:sub(1, 12) .. "，当前 " .. (cur ~= "" and cur:sub(1, 12) or "未记录") .. "："
+				local csha, cver = cur:match("^(%x+)%s+(.+)$")
+				local curtxt = cver and (cver .. " " .. csha:sub(1, 12)) or (cur ~= "" and cur:sub(1, 12) or "未记录")
+				local head = "最新 " .. (nver ~= "" and nver .. " " or "") .. sha:sub(1, 12) .. "，当前 " .. curtxt .. "："
 				if #names == 0 then
 					http.write('{"ok":true,"out":"' .. jstr(head .. "线上文件内容一致，无需更新") .. '"}')
 				else
@@ -1181,6 +1197,9 @@ function act()
 		local outmsg, errmsg = nil, err
 		if sha then
 			local files = dl_files(sha)
+			local nver = files and repo_ver(sha) or ""
+			local vtxt = (nver ~= "" and nver .. " " or "") .. sha:sub(1, 12)
+			local vfull = sha .. (nver ~= "" and " " .. nver or "")
 			if not files then
 				errmsg = "拉取更新包失败"
 			else
@@ -1189,8 +1208,8 @@ function act()
 					if fmd5(upddir .. "/" .. it.src) ~= fmd5(it.dest) then changed[#changed+1] = it end
 				end
 				if #changed == 0 then
-					nixio.fs.writefile(verfile, sha)
-					outmsg = "线上文件已是最新(" .. sha:sub(1, 12) .. ")，仅补记版本号"
+					nixio.fs.writefile(verfile, vfull)
+					outmsg = "线上文件已是最新(" .. vtxt .. ")，仅补记版本号"
 				else
 					local bad = nil
 					for _, it in ipairs(changed) do
@@ -1233,9 +1252,9 @@ function act()
 						else
 							local ns = {}
 							for _, it in ipairs(changed) do ns[#ns+1] = it.src end
-							nixio.fs.writefile(verfile, sha)
+							nixio.fs.writefile(verfile, vfull)
 							luci.util.exec("rm -f /tmp/luci-indexcache*")
-							outmsg = "已更新 " .. #changed .. " 个文件 -> " .. sha:sub(1, 12) .. "（" .. table.concat(ns, ", ") .. "）。刷新本页生效，内核无需重启；备份 " .. bk
+							outmsg = "已更新 " .. #changed .. " 个文件 -> " .. vtxt .. "（" .. table.concat(ns, ", ") .. "）。刷新本页生效，内核无需重启；备份 " .. bk
 						end
 					end
 				end

@@ -23,6 +23,7 @@
 | `fix-cfg.sh` | 一次性 | 订阅 exclude-filter/健康检查关闭（历史参考，可跳过）；站点槽位初始化脚本已因含真实绑定域名于 3ead461 移出仓库 |
 | `slot-test.lua` / `slot-test2.lua` | 测试用 | 槽位增删逻辑干跑脚本 / write_cfg 原子写+subadd 插入索引修复的隔离实跑副本 |
 | `update.map` | `/tmp`（仅拉取用，不落位） | **在线更新清单**：`仓库文件|设备目标路径|权限` 八行（controller/view/mihomo-init/pwmeta-lan-init/pwmeta-lan.sh/pwmeta-wd.sh/pwmeta-bk.sh/dl-zb.sh）。面板"立即更新"按此定址拉包；**config/订阅/secret/内核二进制/geoip 一律不在列，在线更新绝不触碰**。增删受更文件只改本表即可，无需动代码 |
+| `VERSION` | 随更新拉取（不落位） | 人类可读版本号（如 `v1.0.2`）；发版时与 tag 一起 bump。面板徽章/弹窗显示用它，`/etc/pwmeta-version` 记录格式 `<完整sha> <版本号>`（旧格式纯 sha 也兼容显示） |
 
 ## config.yaml 关键设计
 
@@ -73,7 +74,7 @@ rules:
 - **写操作串行锁**（12-30）：站点/订阅/槽位类 act 操作经 `/tmp/pwmeta-act.d` mkdir 原子锁互斥，
   等待上限 30s，持锁者崩溃由 180s 时间戳自动接管；回滚备份点 `/etc/mihomo/backup/cfg.pre-*`（重启不丢）
 - **日志**：logread 尾部（logd 内存环 64KB，自动滚动，零 flash 写入）
-- **在线更新（运维页）**：设备不接电脑也能自助升级脚本/面板——`检查更新` 比对 GitHub main 最新 sha 与线上文件（不改文件），`立即更新` 走 jsdelivr 按 sha 定址拉 `update.map` 所列 8 件 → 语法校验(lua loadfile / sh -n / htm 非空) → 备份现网(`/etc/mihomo/backup/upd-*` 滚动留 3 份) → 逐件 `cp临时+mv` 原子替换 + md5 复核 → **任一步失败整体回滚** → 成功清 `/tmp` 下载包、写 `/etc/pwmeta-version`、清 LuCI 缓存。**只更代码，绝不碰 config/订阅/内核/geoip**；controller/view 本身在清单内，故本面板可自升级。直连拉不动时自动退经本机 7890 代理。（**内核 mihomo 版本升级不在一键里**——风险高一档，仍手动：设备自下新二进制+校验+换+起，同样不接电脑，只是不走这个按钮）
+- **在线更新（运维页）**：设备不接电脑也能自助升级脚本/面板——`检查更新` 比对 GitHub main 最新 sha 与线上文件（不改文件），`立即更新` 走 jsdelivr 按 sha 定址拉 `update.map` 所列 8 件 → 语法校验(lua loadfile / sh -n / htm 非空) → 备份现网(`/etc/mihomo/backup/upd-*` 滚动留 3 份) → 逐件 `cp临时+mv` 原子替换 + md5 复核 → **任一步失败整体回滚** → 成功清 `/tmp` 下载包、写 `/etc/pwmeta-version`、清 LuCI 缓存。**只更代码，绝不碰 config/订阅/内核/geoip**；controller/view 本身在清单内，故本面板可自升级。拉取经本机 7890 代理优先、不通退直连。版本徽章显示仓库 `VERSION` 版本号+短 sha（如 `v1.0.2（774529f1）`）。（**内核 mihomo 版本升级不在一键里**——风险高一档，仍手动：设备自下新二进制+校验+换+起，同样不接电脑，只是不走这个按钮）
 
 ## 已知坑（v1.19.36 实测）
 
