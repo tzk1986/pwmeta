@@ -119,6 +119,23 @@ local function providers()
 	return list
 end
 
+-- 原子写 config：先写同目录 .tmp 再 os.rename 顶替。
+-- 关键：io.open(w) 会先截断目标，写中途掉电=config 半截/空、内核下次起不来；
+-- 改写临时文件则真实文件在 rename 前永不截断，掉电最坏只是 tmp 残缺、config 仍完好。
+-- tmp 与 config 同 fs(overlay) 才保证 rename 原子；sed -i 类站点已内部原子，不走此处
+local function write_cfg(content)
+	local tmp = cfgfile .. ".tmp"
+	local f = io.open(tmp, "w")
+	if not f then return false end
+	f:write(content)
+	f:close()
+	if not os.rename(tmp, cfgfile) then
+		os.remove(tmp)
+		return false
+	end
+	return true
+end
+
 local function page(title, body)
 	-- 勿用 key=token: viewns 内置同名(CSRF authtoken)会盖掉 scope
 	luci.template.render("pwmeta/page", { title = title, body = body, pwm_tk = token() })
@@ -426,10 +443,7 @@ local function apply_uses(groups)
 		out[#out+1] = l
 	end
 	if changed == 0 then return false, "未找到目标组的 use 行" end
-	local w = io.open(cfgfile, "w")
-	if not w then return false, "配置文件不可写" end
-	w:write(table.concat(out, "\n") .. "\n")
-	w:close()
+	if not write_cfg(table.concat(out, "\n") .. "\n") then return false, "配置文件不可写" end
 	return true
 end
 
@@ -476,11 +490,7 @@ local function slot_write(n, setS)
 		end
 	end
 	if not (gdone and rdone) then return false end
-	local f = io.open(cfgfile, "w")
-	if not f then return false end
-	f:write(table.concat(out, "\n") .. "\n")
-	f:close()
-	return true
+	return write_cfg(table.concat(out, "\n") .. "\n")
 end
 
 -- 删除槽位:组块 + BEGIN/END 块(含块内域名)
@@ -511,11 +521,7 @@ local function slot_del_write(n)
 		end
 		if keep then out[#out+1] = l end
 	end
-	local f = io.open(cfgfile, "w")
-	if not f then return false end
-	f:write(table.concat(out, "\n") .. "\n")
-	f:close()
-	return true
+	return write_cfg(table.concat(out, "\n") .. "\n")
 end
 
 -- setA=自动组启用源, setS=站点组启用源(作用于全部现存槽位)
@@ -898,15 +904,13 @@ function act()
 			local f = io.open(cfgfile, "r")
 			local lines = f and f:read("*a") or ""
 			if f then f:close() end
-			local pos = lines:find("proxy-providers:\n", 1, true)
-			if pos then
-				f = io.open(cfgfile, "w")
-				if f then
-					f:write(lines:sub(1, pos), sec, lines:sub(pos + 1))
-					f:close()
-				end
+			-- 注意取第二返回值(结束索引)：插到"proxy-providers:\n"整行之后。
+			-- 历史坑(65731a4 起)：曾误用起始索引，sec 插在 'p' 与 'roxy' 之间，必回滚
+			local _, pos = lines:find("proxy-providers:\n", 1, true)
+			local chk = ""
+			if pos and write_cfg(lines:sub(1, pos) .. sec .. lines:sub(pos + 1)) then
+				chk = luci.util.exec("mihomo -d /etc/mihomo -t 2>&1") or ""
 			end
-			local chk = luci.util.exec("mihomo -d /etc/mihomo -t 2>&1") or ""
 			if not chk:match("test is successful") then
 				luci.util.exec("cp " .. bak .. " " .. cfgfile)
 				http.write('{"ok":false,"err":"写入后校验失败已回滚（检查URL格式）"}')
