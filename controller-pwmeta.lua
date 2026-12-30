@@ -179,12 +179,21 @@ local function latest_sha()
 	return sha
 end
 
--- 解析 update.map：仓库文件|设备路径|权限[|期望md5]
+-- 解析 update.map：仓库文件|设备路径|权限[|期望md5]；v1.0.5 起支持退役声明行 !del|设备路径
+-- 返回 files, dels；旧版底座见 !del 行 match 失败自动跳过（向后兼容），删除仅在 upddo 成功段执行
 local function parse_map(p)
 	local f = io.open(p, "r")
 	if not f then return nil end
-	local files = {}
+	local files, dels = {}, {}
 	for line in f:lines() do
+		local dpath = line:match("^%!del|(/[%w_%-%./]+)%s*$")
+		if dpath then
+			-- 退役行同守：拒 ..、限白名单目录；删不存在的文件幂等无害
+			if not dpath:match("%.%.") then
+				local okd = dpath:sub(1, 18) == "/usr/lib/lua/luci/" or dpath:sub(1, 12) == "/etc/init.d/" or dpath:sub(1, 6) == "/root/"
+				if okd then dels[#dels+1] = dpath end
+			end
+		else
 		-- 第4列 md5 可选：有则 updchk 免下载快比
 		local src, dest, mode, md5 = line:match("^([%w_%-%.]+)|(/[%w_%-%./]+)|([0-7]+)|([0-9a-fA-F]+)%s*$")
 		if not src then
@@ -195,25 +204,26 @@ local function parse_map(p)
 			local okd = dest:sub(1, 18) == "/usr/lib/lua/luci/" or dest:sub(1, 12) == "/etc/init.d/" or dest:sub(1, 6) == "/root/"
 			if okd then files[#files+1] = { src = src, dest = dest, mode = mode, md5 = md5 } end
 		end
+		end
 	end
 	f:close()
-	return files
+	return files, dels
 end
 
--- 拉清单+全部文件到 upddir；返回 files 数组或 nil,err
+-- 拉清单+全部文件到 upddir；成功返回 files, dels；失败返回 nil, err
 local function dl_files(sha)
 	luci.util.exec("rm -rf " .. upddir .. " && mkdir -p " .. upddir)
 	if not wfetch("https://cdn.jsdelivr.net/gh/" .. repo .. "@" .. sha .. "/update.map", upddir .. "/update.map", 20) then
 		return nil, "下载 update.map 失败（jsdelivr 不可达？）"
 	end
-	local files = parse_map(upddir .. "/update.map")
+	local files, dels = parse_map(upddir .. "/update.map")
 	if not files or #files == 0 then return nil, "update.map 为空或格式不合法" end
 	for _, it in ipairs(files) do
 		if not wfetch("https://cdn.jsdelivr.net/gh/" .. repo .. "@" .. sha .. "/" .. it.src, upddir .. "/" .. it.src, 30) then
 			return nil, "下载失败：" .. it.src
 		end
 	end
-	return files
+	return files, dels
 end
 
 -- 读仓库 VERSION 文件取人类可读版本号（静默失败返回""，绝不挡更新主流程）
@@ -1181,9 +1191,9 @@ function act()
 			http.write('{"ok":false,"err":"' .. jstr(err) .. '"}')
 		else
 			-- 快比：清单带 md5 列时只拉清单+本地对拍，不下载文件（检查更新 36s→几秒）
-			local names, files, e2, fast = {}, nil, "拉 update.map 失败", false
+			local names, files, e2, fast, dels = {}, nil, "拉 update.map 失败", false, {}
 			if wfetch("https://cdn.jsdelivr.net/gh/" .. repo .. "@" .. sha .. "/update.map", upddir .. "/update.map", 20) then
-				files = parse_map(upddir .. "/update.map")
+				files, dels = parse_map(upddir .. "/update.map")
 				if files and #files > 0 then
 					fast = true
 					for _, it in ipairs(files) do
@@ -1197,11 +1207,16 @@ function act()
 				end
 			end
 			if not fast then
-				files, e2 = dl_files(sha)
+				files, dels = dl_files(sha)
 				if files then
 					for _, it in ipairs(files) do
 						if fmd5(upddir .. "/" .. it.src) ~= fmd5(it.dest) then names[#names+1] = it.src end
 					end
+				end
+			end
+			if files then
+				for _, d in ipairs(dels or {}) do
+					if nixio.fs.access(d) then names[#names+1] = "退役:" .. d end
 				end
 			end
 			if not files then
@@ -1225,7 +1240,7 @@ function act()
 		local sha, err = latest_sha()
 		local outmsg, errmsg = nil, err
 		if sha then
-			local files = dl_files(sha)
+			local files, dels = dl_files(sha)
 			local nver = files and repo_ver(sha) or ""
 			local vtxt = (nver ~= "" and nver .. " " or "") .. sha:sub(1, 12)
 			local vfull = sha .. (nver ~= "" and " " .. nver or "")
@@ -1236,7 +1251,12 @@ function act()
 				for _, it in ipairs(files) do
 					if fmd5(upddir .. "/" .. it.src) ~= fmd5(it.dest) then changed[#changed+1] = it end
 				end
-				if #changed == 0 then
+				-- v1.0.5: 退役行清理——仅在成功段执行；本轮不备份删除件（退役即永久移除）
+				local dp = {}
+				for _, d in ipairs(dels or {}) do
+					if nixio.fs.access(d) then dp[#dp+1] = d end
+				end
+				if #changed == 0 and #dp == 0 then
 					nixio.fs.writefile(verfile, vfull)
 					outmsg = "线上文件已是最新(" .. vtxt .. ")，仅补记版本号"
 				else
@@ -1281,9 +1301,16 @@ function act()
 						else
 							local ns = {}
 							for _, it in ipairs(changed) do ns[#ns+1] = it.src end
+							local cn = 0
+							for _, d in ipairs(dp) do
+								luci.util.exec("rm -f '" .. d .. "'")
+								cn = cn + 1
+							end
 							nixio.fs.writefile(verfile, vfull)
 							luci.util.exec("rm -f /tmp/luci-indexcache*")
-							outmsg = "已更新 " .. #changed .. " 个文件 -> " .. vtxt .. "（" .. table.concat(ns, ", ") .. "）。刷新本页生效，内核无需重启；备份 " .. bk
+							outmsg = #changed > 0 and ("已更新 " .. #changed .. " 个文件 -> " .. vtxt .. "（" .. table.concat(ns, ", ") .. "）") or ("文件已是最新(" .. vtxt .. ")")
+							if cn > 0 then outmsg = outmsg .. "；清理退役文件 " .. cn .. " 个" end
+							outmsg = outmsg .. "。刷新本页生效，内核无需重启；备份 " .. bk
 						end
 					end
 				end
