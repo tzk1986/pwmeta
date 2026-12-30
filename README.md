@@ -21,7 +21,8 @@
 | `pwmeta-bk.sh` | `/root/pwmeta-bk.sh` | 每日 3:17 备份 config/providers/cache.db(槽位绑节点记忆)/面板/脚本，gzip 轮转保留 7 份，自证文件数；内核二进制与 geoip.metadb 单独 md5-gated 存一份（变更才重存） |
 | `geo-edit.sh` | 一次性 | **（12-29 口径反转，仅存历史）**旧版删 geoip.metadb 瘦身——结果微信/小程序等按裸 IP 连国内云的流量全漏兜底走节点（实测直连省 4.8s/次），已恢复 GEOIP,CN,DIRECT + metadb（8.6MB 必要文件勿删）；IP-CIDR 私域清单保留 |
 | `fix-cfg.sh` / `site-init.sh` | 一次性 | 订阅 exclude-filter/健康检查关闭；站点槽位初始化（历史参考，可跳过） |
-| `slot-test.lua` | 测试用 | 槽位增删逻辑干跑脚本 |
+| `slot-test.lua` / `slot-test2.lua` | 测试用 | 槽位增删逻辑干跑脚本 / write_cfg 原子写+subadd 插入索引修复的隔离实跑副本 |
+| `update.map` | `/tmp`（仅拉取用，不落位） | **在线更新清单**：`仓库文件|设备目标路径|权限` 八行（controller/view/mihomo-init/pwmeta-lan-init/pwmeta-lan.sh/pwmeta-wd.sh/pwmeta-bk.sh/dl-zb.sh）。面板"立即更新"按此定址拉包；**config/订阅/secret/内核二进制/geoip 一律不在列，在线更新绝不触碰**。增删受更文件只改本表即可，无需动代码 |
 
 ## config.yaml 关键设计
 
@@ -72,6 +73,7 @@ rules:
 - **写操作串行锁**（12-30）：站点/订阅/槽位类 act 操作经 `/tmp/pwmeta-act.d` mkdir 原子锁互斥，
   等待上限 30s，持锁者崩溃由 180s 时间戳自动接管；回滚备份点 `/etc/mihomo/backup/cfg.pre-*`（重启不丢）
 - **日志**：logread 尾部（logd 内存环 64KB，自动滚动，零 flash 写入）
+- **在线更新（运维页）**：设备不接电脑也能自助升级脚本/面板——`检查更新` 比对 GitHub main 最新 sha 与线上文件（不改文件），`立即更新` 走 jsdelivr 按 sha 定址拉 `update.map` 所列 8 件 → 语法校验(lua loadfile / sh -n / htm 非空) → 备份现网(`/etc/mihomo/backup/upd-*` 滚动留 3 份) → 逐件 `cp临时+mv` 原子替换 + md5 复核 → **任一步失败整体回滚** → 成功清 `/tmp` 下载包、写 `/etc/pwmeta-version`、清 LuCI 缓存。**只更代码，绝不碰 config/订阅/内核/geoip**；controller/view 本身在清单内，故本面板可自升级。直连拉不动时自动退经本机 7890 代理。（**内核 mihomo 版本升级不在一键里**——风险高一档，仍手动：设备自下新二进制+校验+换+起，同样不接电脑，只是不走这个按钮）
 
 ## 已知坑（v1.19.36 实测）
 
@@ -89,6 +91,7 @@ rules:
 12. `bind-address` **不支持逗号多地址**（v1.19.36 实测）：`"LAN_IP,127.0.0.1"` 会让 redir/tproxy/mixed 全部起不来（`lookup ...: no such host`），单值 `*` 才稳；WAN 暴露面靠 fw4 input 默认 drop 兜底（实测 input_wan 无 22/80/443 放行，无需额外规则）
 13. BusyBox `sleep` 不支持小数（`sleep 0.25` 报 invalid number 且调用失败不阻塞）——等待循环用 `sleep 1`
 14. LuCI `call` 型 leaf 端点仍要登录会话：设备侧 curl 匿名 POST `/act` 返回登录页 HTML 而非 JSON；act 功能验证须浏览器（登录态）点验，或跑底层等价命令链
+15. `update.map` 解析的目标路径正则字符类**必须含 `/`**（`(/[%w_%-%./]+)`）——漏了会把 `/usr/lib/...` 截成 `/usr`、全部命中路径白名单拒收、报"清单空/格式不合法"；且 controller 自身在 map 内，坏底座无法自更（鸡生蛋），修好后须再手工铺一次干净版才能启用自升级通道
 
 ## 安装（摘要）
 
