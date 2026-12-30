@@ -700,7 +700,7 @@ function act()
 	local wl = wops[op]
 	if wl then
 		local got = false
-		for _ = 1, 120 do
+		for _ = 1, 30 do
 			if os.execute("mkdir /tmp/pwmeta-act.d 2>/dev/null") == 0 then
 				got = true
 				break
@@ -709,7 +709,8 @@ function act()
 			if ts > 0 and os.time() - ts > 180 then
 				os.execute("rm -rf /tmp/pwmeta-act.d")
 			end
-			os.execute("sleep 0.25")
+			-- BusyBox sleep 不支持小数
+			os.execute("sleep 1")
 		end
 		if not got then
 			http.write('{"ok":false,"err":"另一写操作进行中，请稍候重试"}')
