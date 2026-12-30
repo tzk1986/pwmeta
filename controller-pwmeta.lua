@@ -248,7 +248,17 @@ function page_status()
 		end
 		return "<span style='color:red'>超时/失败</span>"
 	end
-	row("本机直连出口", exitip(""))
+	-- 直连行用国内回显测（境外探测点直连必不通，恒红属假故障）
+	local function exitip_cn()
+		local o = luci.util.trim(luci.util.exec("curl -s -m 6 http://myip.ipip.net 2>/dev/null") or "")
+		local ip = o:match("(%d+%.%d+%.%d+%.%d+)")
+		if ip then
+			local loc = o:match("来自：%s*(.+)")
+			return esc(ip) .. " (" .. esc(loc or "国内·直连") .. ")"
+		end
+		return exitip("")
+	end
+	row("本机直连出口", exitip_cn())
 	row("经 mihomo 出口", exitip("-x http://127.0.0.1:7890"))
 	parts[#parts+1] = "</table>"
 	page("状态总览", table.concat(parts))
