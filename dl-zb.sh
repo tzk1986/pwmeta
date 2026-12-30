@@ -1,5 +1,6 @@
 #!/bin/sh
 # 下载 zashboard 静态页并解到 /etc/mihomo/ui（mihomo external-ui 托管）
+# 依赖 7890 代理可达 github；面板"立即更新"不影响本脚本，二者独立
 set -e
 URL="https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages.zip"
 rm -f /tmp/zb.zip
