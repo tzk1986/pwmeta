@@ -20,7 +20,7 @@
 | `pwmeta-hc.sh` | 一次性 | 加固：9090 防火墙限源 + dnsmasq 不监听 WAN + 注册每日备份 cron（幂等）；**PC IP 自动取当前 SSH 会话来源、WAN 口按默认路由探测，换网段/新设备免改脚本**（也可参数覆盖：`sh pwmeta-hc.sh [PC-IP] [WAN口]`）；注意 firewall4 设备规则落 nft（`nft list ruleset` 查，`iptables -S` 看不到属正常） |
 | `pwmeta-bk.sh` | `/root/pwmeta-bk.sh` | 每日 3:17 备份 config/providers/cache.db(槽位绑节点记忆)/面板/脚本，gzip 轮转保留 7 份，自证文件数；内核二进制与 geoip.metadb 单独 md5-gated 存一份（变更才重存） |
 | `geo-edit.sh` | 一次性 | **（12-29 口径反转，仅存历史）**旧版删 geoip.metadb 瘦身——结果微信/小程序等按裸 IP 连国内云的流量全漏兜底走节点（实测直连省 4.8s/次），已恢复 GEOIP,CN,DIRECT + metadb（8.6MB 必要文件勿删）；IP-CIDR 私域清单保留 |
-| `fix-cfg.sh` / `site-init.sh` | 一次性 | 订阅 exclude-filter/健康检查关闭；站点槽位初始化（历史参考，可跳过） |
+| `fix-cfg.sh` | 一次性 | 订阅 exclude-filter/健康检查关闭（历史参考，可跳过）；站点槽位初始化脚本已因含真实绑定域名于 3ead461 移出仓库 |
 | `slot-test.lua` / `slot-test2.lua` | 测试用 | 槽位增删逻辑干跑脚本 / write_cfg 原子写+subadd 插入索引修复的隔离实跑副本 |
 | `update.map` | `/tmp`（仅拉取用，不落位） | **在线更新清单**：`仓库文件|设备目标路径|权限` 八行（controller/view/mihomo-init/pwmeta-lan-init/pwmeta-lan.sh/pwmeta-wd.sh/pwmeta-bk.sh/dl-zb.sh）。面板"立即更新"按此定址拉包；**config/订阅/secret/内核二进制/geoip 一律不在列，在线更新绝不触碰**。增删受更文件只改本表即可，无需动代码 |
 
@@ -96,7 +96,7 @@ rules:
 ## 安装（摘要）
 
 1. 拷贝 `controller-pwmeta.lua` / `view-page.htm` 到 LuCI 对应目录，`rm -f /tmp/luci-indexcache*`
-2. `site-init.sh` 风格的 awk 脚本生成 config 骨架（proxy-providers + pwautog + rules 标记块）
+2. config 骨架（proxy-providers + pwautog + rules 标记块）由设备侧一次性 awk 脚本从订阅链接生成（该脚本含真实域名不在本仓库，可参照设备上 `/etc/mihomo/config.yaml` 现有结构手写）
 3. `pwmeta-lan.sh on` + `/etc/init.d/mihomo enable` + cron 加 `*/2 * * * * flock -n /tmp/pwmeta-wd.lock sh /root/pwmeta-wd.sh`
 4. 面板 secret 读取自 `config.yaml` 顶层 `secret:`（请在自己设备上设置，勿用示例值）
 5. **网段自由**：接管/DNS 探测的 LAN IP 全部运行时自动探测（lan.sh、wd.sh、init 三处均无硬编码网段），新设备任意网段直接可用；唯一要求是该设备 LAN 网段别与上游网络撞段。示例 config 里的 `192.168.11.1` 仅为 MT3000 实际值，首次开机 init 会自动改写为本网段网关 IP
