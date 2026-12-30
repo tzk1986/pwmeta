@@ -1258,7 +1258,7 @@ function act()
 						for _, it in ipairs(changed) do
 							local src = upddir .. "/" .. it.src
 							local tmp = it.dest .. ".pwmupd"
-							local got = luci.util.trim(luci.util.exec("cp '" .. src .. "' '" .. tmp .. "' && chmod " .. it.mode .. " '" .. tmp .. "' && mv -f '" .. tmp .. "' '" .. it.dest .. "' && md5sum '" .. it.dest .. "' | cut -d' ' -f1") or "")
+							local got = luci.util.trim(luci.util.exec("mkdir -p $(dirname '" .. it.dest .. "') && cp '" .. src .. "' '" .. tmp .. "' && chmod " .. it.mode .. " '" .. tmp .. "' && mv -f '" .. tmp .. "' '" .. it.dest .. "' && md5sum '" .. it.dest .. "' | cut -d' ' -f1") or "")
 							if got == fmd5(src) then
 								installed[#installed+1] = it
 							else

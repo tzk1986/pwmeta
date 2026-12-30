@@ -1,7 +1,7 @@
 # pwmeta 在线更新清单: 仓库文件名|设备目标路径|权限|期望md5(git show HEAD:文件|md5sum)
 # 仅列脚本与面板件; config/订阅/secret/内核二进制/geoip 一律不在此列(在线更新绝不触碰)
 # 改受更文件须同提交更新该行md5; 设备需先具备4列解析(v1.0.3+)
-controller-pwmeta.lua|/usr/lib/lua/luci/controller/pwmeta.lua|644|a50fdcd49387d084b4e4913fdfcc70e8
+controller-pwmeta.lua|/usr/lib/lua/luci/controller/pwmeta.lua|644|a092260653addab7825f91d891ea4073
 view-page.htm|/usr/lib/lua/luci/view/pwmeta/page.htm|644|d9baf92ce21b341d5c810938aacfc664
 mihomo-init|/etc/init.d/mihomo|755|2ece9fae889978102a1b68db6b18cbee
 pwmeta-lan-init|/etc/init.d/pwmeta-lan|755|15824f150d275f9ec5b228860ddea822
