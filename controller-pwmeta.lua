@@ -816,7 +816,7 @@ function page_ops()
 	row("清理日志", "<button type='button' onclick=\"postact({op:'logclear'})\">清空 logread</button>")
 	row("出口诊断", "<button type='button' onclick=\"postact({op:'diag'})\">执行诊断</button> " ..
 		"<button type='button' onclick=\"postact({op:'diagclean'})\">清除结果</button> " ..
-		"<span class='k'>只读采集约20-40秒：路由/DNS/直连分栈探测/接管规则/日志/看门狗，报告附于本页下方，点"复制报告全文"粘贴回传即可远程定位</span>")
+		"<span class='k'>只读采集约20-40秒：路由/DNS/直连分栈探测/接管规则/日志/看门狗，报告附于本页下方，点「复制报告全文」粘贴回传即可远程定位</span>")
 	parts[#parts+1] = "</table>"
 	local dgs = nixio.fs.readfile(diagout) or ""
 	if dgs ~= "" then

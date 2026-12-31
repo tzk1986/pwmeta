@@ -3,7 +3,7 @@
 # 改受更文件须同提交更新该行md5; 设备需先具备4列解析(v1.0.3+)
 # 退役声明行(v1.0.5+): !del|设备路径 —— 安装全部成功后清理该文件(同白名单/拒..;rm -f幂等)
 # 注意: 旧版controller见!del行自动跳过,故新增退役行后首轮只装不清,新controller就位后的次轮才执行清理
-controller-pwmeta.lua|/usr/lib/lua/luci/controller/pwmeta.lua|644|3d447fff2bb0bef1f983c7af32d101af
+controller-pwmeta.lua|/usr/lib/lua/luci/controller/pwmeta.lua|644|30c474d0166035c6367be443a453578f
 view-page.htm|/usr/lib/lua/luci/view/pwmeta/page.htm|644|ff5f22e8c04bfe05401572e6a73a7126
 mihomo-init|/etc/init.d/mihomo|755|2ece9fae889978102a1b68db6b18cbee
 pwmeta-lan-init|/etc/init.d/pwmeta-lan|755|15824f150d275f9ec5b228860ddea822
