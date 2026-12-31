@@ -5,6 +5,8 @@ module("luci.controller.pwmeta", package.seeall)
 
 local cfgfile = "/etc/mihomo/config.yaml"
 local lan = "/root/pwmeta-lan.sh"
+local diag = "/root/pwmeta-diag.sh"
+local diagout = "/tmp/pwmeta-diag.out"
 local _json
 local function cjson()
 	if not _json then
@@ -812,7 +814,14 @@ function page_ops()
 		"<button type='button' onclick=\"postact({op:'upddo'})\">立即更新</button> " ..
 		"<span class='k'>流程：定 sha 拉包→语法校验→备份→原子替换→失败整体回滚→成功清下载包。更新后刷新本页生效，无需重启内核</span>")
 	row("清理日志", "<button type='button' onclick=\"postact({op:'logclear'})\">清空 logread</button>")
+	row("出口诊断", "<button type='button' onclick=\"postact({op:'diag'})\">执行诊断</button> " ..
+		"<button type='button' onclick=\"postact({op:'diagclean'})\">清除结果</button> " ..
+		"<span class='k'>只读采集约20-40秒：路由/DNS/直连分栈探测/接管规则/日志/看门狗，报告附于本页下方，截图回传即可远程定位</span>")
 	parts[#parts+1] = "</table>"
+	local dgs = nixio.fs.readfile(diagout) or ""
+	if dgs ~= "" then
+		parts[#parts+1] = "<pre style='white-space:pre-wrap;word-break:break-all;background:#10141a;color:#9fd0a8;padding:8px;border-radius:4px;font-size:12px'>" .. esc(dgs) .. "</pre>"
+	end
 	page("操作", table.concat(parts))
 end
 
@@ -973,6 +982,17 @@ function act()
 	elseif op == "logclear" then
 		luci.util.exec("logread -c 2>/dev/null")
 		http.write('{"ok":true,"out":"logread 已清（全系统，不止 mihomo）"}')
+	elseif op == "diag" then
+		if nixio.fs.access(diag) then
+			local t0 = os.time()
+			luci.util.exec("sh " .. diag .. " >" .. diagout .. " 2>&1")
+			http.write('{"ok":true,"out":"诊断完成（' .. (os.time() - t0) .. 's），报告见本页下方，可整页截图回传"}')
+		else
+			http.write('{"ok":false,"err":"诊断脚本缺失（/root/pwmeta-diag.sh）：请先在上方在线更新到 v1.0.6"}')
+		end
+	elseif op == "diagclean" then
+		os.remove(diagout)
+		http.write('{"ok":true,"out":"诊断结果已清除"}')
 	elseif op == "subtoggle" then
 		local p = safe(http.formvalue("p"))
 		local uses = read_uses()

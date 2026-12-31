@@ -26,7 +26,7 @@
 <script>
 var PWM_TK='<%=pwm_tk%>';
 function postact(d){
- var m={select:"切换到节点",delay:"组内全节点测速",sub:"拉取全部订阅",reload:"配置热加载(实测零瞬断)",restart:"重启内核(瞬断2-3s)",takeover:"切换透明接管",pause:"暂停(回纯直连)",resume:"恢复(内核+接管)",logclear:"清空日志",site_add:"添加站点域名(热载生效)",site_del:"移除站点域名(热载生效)",subtoggle:"切换订阅源启用(热载生效)",subadd:"添加新订阅源",subdel:"删除订阅源(不可恢复)",slot_add:"新增站点槽位(热载零瞬断)",slot_del:"删除槽位(该槽全部域名一并移除,不可恢复)",boot:"切换开机自启",updchk:"检查在线更新(只拉清单比对,不改文件)",upddo:"在线更新脚本/面板(先校验后备份再替换,失败自动整体回滚;不含config/内核)"};
+ var m={select:"切换到节点",delay:"组内全节点测速",sub:"拉取全部订阅",reload:"配置热加载(实测零瞬断)",restart:"重启内核(瞬断2-3s)",takeover:"切换透明接管",pause:"暂停(回纯直连)",resume:"恢复(内核+接管)",logclear:"清空日志",site_add:"添加站点域名(热载生效)",site_del:"移除站点域名(热载生效)",subtoggle:"切换订阅源启用(热载生效)",subadd:"添加新订阅源",subdel:"删除订阅源(不可恢复)",slot_add:"新增站点槽位(热载零瞬断)",slot_del:"删除槽位(该槽全部域名一并移除,不可恢复)",boot:"切换开机自启",updchk:"检查在线更新(只拉清单比对,不改文件)",upddo:"在线更新脚本/面板(先校验后备份再替换,失败自动整体回滚;不含config/内核)",diag:"执行出口诊断(只读采集,不改任何状态,约20-40秒)",diagclean:"清除诊断结果文件"};
  if(d.op=="takeover"&&d.v=="off") m.takeover="关闭透明接管(回纯直连)";
  if(d.op=="takeover"&&d.v=="on") m.takeover="开启全屋透明接管";
  if(d.op=="boot") m.boot=(d.v=="off")?"持久关闭：回纯直连+禁用开机自启(重启后也不翻墙,可随时持久开恢复)":"持久开启：恢复自启+内核+全屋接管(约5-10s)";
@@ -36,7 +36,7 @@ function postact(d){
  var u=window.location.pathname.replace(/\/(status|proxies|sites|ops|log)$/,"/act");
  var t0=Date.now();
  var ov=document.createElement("div"); ov.id="pwm-load";
- var lt={updchk:"检查在线更新（按清单md5比对，约3-10s，不改文件）",upddo:"在线更新（校验→备份→原子替换，失败自动整体回滚，约10-40s）",sub:"拉取全部订阅（约2-5s）",subdelay:"刷新订阅并逐组测速（最长约1分钟）",delay:"组内全节点测速（最长约1分钟）",restart:"重启内核（瞬断2-3s，procd拉起）",reload:"配置热加载（约5-10s，零瞬断）",boot:"切换开机自启（约5-10s）",pause:"应急暂停：先关接管再停内核",resume:"恢复：拉起内核+开接管",logclear:"清空系统日志"};
+ var lt={updchk:"检查在线更新（按清单md5比对，约3-10s，不改文件）",upddo:"在线更新（校验→备份→原子替换，失败自动整体回滚，约10-40s）",sub:"拉取全部订阅（约2-5s）",subdelay:"刷新订阅并逐组测速（最长约1分钟）",delay:"组内全节点测速（最长约1分钟）",restart:"重启内核（瞬断2-3s，procd拉起）",reload:"配置热加载（约5-10s，零瞬断）",boot:"切换开机自启（约5-10s）",pause:"应急暂停：先关接管再停内核",resume:"恢复：拉起内核+开接管",logclear:"清空系统日志",diag:"出口诊断采集（只读，含多段网络探测，约20-40秒）",diagclean:"清除诊断结果"};
  ov.innerHTML="<div><span class=spin></span>正在执行："+(lt[d.op]||"校验+热加载约5-10s，零瞬断")+"…</div>";
  document.body.appendChild(ov);
  fetch(u,{method:"POST",body:f.join("&"),headers:{"Content-Type":"application/x-www-form-urlencoded"}})

@@ -17,12 +17,13 @@
 | `pwmeta-lan.sh` | `/root/pwmeta-lan.sh` | 接管开关：80/443 REDIRECT→7892、53 DNAT→7874、QUIC DROP；`on/off` 幂等可全还原；off 附带 conntrack 清零防在途连接挂旧口；**DNSIP 运行时从网口自动探测（12-29 起），换网段/新设备免改代码；off 按 :7874 端口匹配删除，旧网段残留规则也能清** |
 | `pwmeta-wd.sh` | `/root/pwmeta-wd.sh` | 看门狗（cron */2 + flock）：3 败先"刷订阅→绿缓存秒切→组测速解钉"，仍死才重启内核 → 6 败撤接管回纯直连 → 2 好自动恢复；另探 7874 fake-ip 功能（连 3 败重启；探测 IP 自动读取，br-lan 无 IP 时跳过不误判）、br-lan 出现 IPv6 全局地址告警一次；面板"应急暂停"立免战牌 |
 | `dl-zb.sh` | `/root/dl-zb.sh` | 下载 zashboard 到 `/etc/mihomo/ui` 作 external-ui |
+| `pwmeta-diag.sh` | `/root/pwmeta-diag.sh` | **（v1.0.6）**出口诊断采集（只读）：时间/verfile/内核进程/v4v6 默认路由/地址/DNS 上游/双解析对比/`curl -4 -6 双栈`分栈探测国内 ip/兜底境外探测/接管规则现值/rc.d 自启链/logread/看门狗状态/crontab——供远程定位"本机直连超时、接管未自启"类问题，配合面板"出口诊断"按钮，报告截图回传即可 |
 | `pwmeta-hc.sh` | 一次性 | 加固：9090 防火墙限源 + dnsmasq 不监听 WAN + 注册每日备份 cron（幂等）；**PC IP 自动取当前 SSH 会话来源、WAN 口按默认路由探测，换网段/新设备免改脚本**（也可参数覆盖：`sh pwmeta-hc.sh [PC-IP] [WAN口]`）；注意 firewall4 设备规则落 nft（`nft list ruleset` 查，`iptables -S` 看不到属正常） |
 | `pwmeta-bk.sh` | `/root/pwmeta-bk.sh` | 每日 3:17 备份 config/providers/cache.db(槽位绑节点记忆)/面板/脚本，gzip 轮转保留 7 份，自证文件数；内核二进制与 geoip.metadb 单独 md5-gated 存一份（变更才重存） |
 | `geo-edit.sh` | 一次性 | **（12-29 口径反转，仅存历史）**旧版删 geoip.metadb 瘦身——结果微信/小程序等按裸 IP 连国内云的流量全漏兜底走节点（实测直连省 4.8s/次），已恢复 GEOIP,CN,DIRECT + metadb（8.6MB 必要文件勿删）；IP-CIDR 私域清单保留 |
 | `fix-cfg.sh` | 一次性 | 订阅 exclude-filter/健康检查关闭（历史参考，可跳过）；站点槽位初始化脚本已因含真实绑定域名于 3ead461 移出仓库 |
 | `slot-test.lua` / `slot-test2.lua` | 测试用 | 槽位增删逻辑干跑脚本 / write_cfg 原子写+subadd 插入索引修复的隔离实跑副本 |
-| `update.map` | `/tmp`（仅拉取用，不落位） | **在线更新清单**：`仓库文件|设备目标路径|权限` 八行（controller/view/mihomo-init/pwmeta-lan-init/pwmeta-lan.sh/pwmeta-wd.sh/pwmeta-bk.sh/dl-zb.sh）。面板"立即更新"按此定址拉包；**config/订阅/secret/内核二进制/geoip 一律不在列，在线更新绝不触碰**。增删受更文件只改本表即可，无需动代码。**第 4 列为可选的期望 md5**（`git show HEAD:文件 | md5sum` 取得）：全部行带齐时"检查更新"只拉清单本地对拍、不下载文件（36s→约 3-10s）；缺列自动回退逐件下载比对的老逻辑 |
+| `update.map` | `/tmp`（仅拉取用，不落位） | **在线更新清单**：`仓库文件|设备目标路径|权限` 九行（controller/view/mihomo-init/pwmeta-lan-init/pwmeta-lan.sh/pwmeta-wd.sh/pwmeta-bk.sh/dl-zb.sh/pwmeta-diag.sh）。面板"立即更新"按此定址拉包；**config/订阅/secret/内核二进制/geoip 一律不在列，在线更新绝不触碰**。增删受更文件只改本表即可，无需动代码。**第 4 列为可选的期望 md5**（`git show HEAD:文件 | md5sum` 取得）：全部行带齐时"检查更新"只拉清单本地对拍、不下载文件（36s→约 3-10s）；缺列自动回退逐件下载比对的老逻辑 |
 | `VERSION` | 随更新拉取（不落位） | 人类可读版本号（如 `v1.0.2`）；发版时与 tag 一起 bump。面板徽章/弹窗显示用它，`/etc/pwmeta-version` 记录格式 `<完整sha> <版本号>`（旧格式纯 sha 也兼容显示） |
 
 ## config.yaml 关键设计
@@ -68,7 +69,7 @@ rules:
   全部按路由器实况自动渲染（IP 探测 br-lan、端口现读 config 的 mixed-port/external-controller/listen），
   换网段或改端口此页自动跟变；每行带复制按钮（execCommand 兼容 http 明文），附 git/npm/curl 即用命令块与
   socks5h 远程解析、QUIC 回落等注意事项
-- **运维**：热加载 / 重启内核 / 开-关透明接管 / 应急暂停（免战牌）/ 开机自启持久关-开 / 清日志
+- **运维**：热加载 / 重启内核 / 开-关透明接管 / 应急暂停（免战牌）/ 开机自启持久关-开 / 清日志 / **出口诊断**（v1.0.6：只读采集约20-40s，报告渲染在本页下方，手机截图回传即可远程定位；结果文件 `/tmp/pwmeta-diag.out`，可一键清除）
 - **高级面板**：zashboard 链接只带 API 不带 secret（12-30 起，防落浏览器历史/Referer）；
   API/secret 在面板页展示，首次打开手填一次，zashboard 自存浏览器
 - **写操作串行锁**（12-30）：站点/订阅/槽位类 act 操作经 `/tmp/pwmeta-act.d` mkdir 原子锁互斥，

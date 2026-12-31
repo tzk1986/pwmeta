@@ -3,11 +3,12 @@
 # 改受更文件须同提交更新该行md5; 设备需先具备4列解析(v1.0.3+)
 # 退役声明行(v1.0.5+): !del|设备路径 —— 安装全部成功后清理该文件(同白名单/拒..;rm -f幂等)
 # 注意: 旧版controller见!del行自动跳过,故新增退役行后首轮只装不清,新controller就位后的次轮才执行清理
-controller-pwmeta.lua|/usr/lib/lua/luci/controller/pwmeta.lua|644|a3fa4c0a3f9fd0748262bbc9c2a4ebf1
-view-page.htm|/usr/lib/lua/luci/view/pwmeta/page.htm|644|d9baf92ce21b341d5c810938aacfc664
+controller-pwmeta.lua|/usr/lib/lua/luci/controller/pwmeta.lua|644|4dc327231655e806da430531a7d8dbf1
+view-page.htm|/usr/lib/lua/luci/view/pwmeta/page.htm|644|ff5f22e8c04bfe05401572e6a73a7126
 mihomo-init|/etc/init.d/mihomo|755|2ece9fae889978102a1b68db6b18cbee
 pwmeta-lan-init|/etc/init.d/pwmeta-lan|755|15824f150d275f9ec5b228860ddea822
 pwmeta-lan.sh|/root/pwmeta-lan.sh|755|54f5f5b39fb63eacd302839cdb891c9e
 pwmeta-wd.sh|/root/pwmeta-wd.sh|755|e5bfd27fa0958a6aa53f691e08ffd9ad
 pwmeta-bk.sh|/root/pwmeta-bk.sh|755|2d7305d4047a98242d1cf6afbecd4d78
 dl-zb.sh|/root/dl-zb.sh|755|c9f9896f90474bcca6753c63660e066a
+pwmeta-diag.sh|/root/pwmeta-diag.sh|755|7ecc5ab7dec3136cf3b7fde87bfe3e31
