@@ -425,18 +425,20 @@ local function delay_map()
 	local f = io.open(delayfile)
 	if not f then return nil end
 	local now = os.time()
-	local m, last = {}, 0
+	local m, last, lastexp = {}, 0, 0
 	for l in f:lines() do
 		local k, v, t = l:match("^(.*)|(-?%d+)|(%d+)$")
 		t = tonumber(t)
-		if k and t and now - t <= DELAY_TTL then
-			m[k] = tonumber(v)
-			if t > last then last = t end
+		if k and t then
+			if now - t <= DELAY_TTL then
+				m[k] = tonumber(v)
+				if t > last then last = t end
+			elseif t > lastexp then lastexp = t end
 		end
 	end
 	f:close()
-	if last == 0 then return nil end
-	return m, last
+	if last > 0 then return m, last end
+	return nil, nil, lastexp > 0 and lastexp or nil
 end
 
 function page_proxies()
@@ -458,9 +460,9 @@ function page_proxies()
 			local v = d.proxies[n]
 			local sid = "sel" .. i
 			local form = ""
-			local dm, dts
+			local dm, dts, dstale
 			if (v.type == "Selector" or v.type == "URLTest" or v.type == "Fallback") and v.all and #v.all > 0 then
-				dm, dts = delay_map()
+				dm, dts, dstale = delay_map()
 				local opts = {}
 				for _, m in ipairs(v.all) do
 					local sel = (m == v.now) and " selected" or ""
@@ -478,7 +480,8 @@ function page_proxies()
 					"<button type='button' onclick=\"psel('" .. sid .. "','" .. jsq(n) .. "')\">切换</button> "
 			end
 			form = form .. "<button type='button' onclick=\"postact({op:'delay',group:'" .. jsq(n) .. "'})\">测速</button>"
-			if dm then form = form .. " <span class='k'>(" .. os.date("%H:%M", dts) .. " 测，绿✔=可用)</span>" end
+			if dm then form = form .. " <span class='k'>(" .. os.date("%H:%M", dts) .. " 测，绿✔=可用)</span>"
+			elseif dstale then form = form .. " <span class='k'>（绿标已过期，点「测速」重取）</span>" end
 			local badge = ""
 			if v.type == "URLTest" or v.type == "Fallback" or v.type == "LoadBalance" then
 				badge = (v.fixed and v.fixed ~= "") and
@@ -727,9 +730,9 @@ function page_sites()
 		local en = slot_enabled(i)
 		local q = api("GET", "/proxies/" .. g, nil, 6)
 		local ctl = "<span style='color:red'>组不存在</span>"
-		local sdm, sdts
+		local sdm, sdts, sdstale
 		if q and type(q.all) == "table" then
-			sdm, sdts = delay_map()
+			sdm, sdts, sdstale = delay_map()
 			local opts = {}
 			for _, m2 in ipairs(q.all) do
 				local tag = (m2 == "DIRECT") and "（直连）" or (nm[m2] and (" [" .. nm[m2] .. "]") or "")
@@ -750,7 +753,7 @@ function page_sites()
 				"<button type='button' onclick=\"postact({op:'delay',group:'pwsite_" .. i .. "'})\">测速</button> " ..
 				"<button type='button' style='color:#a00' onclick=\"postact({op:'slot_del',v:'" .. i .. "'})\">删槽</button> " ..
 				"<br><span class='k'>当前: " .. esc(q.now or "-") .. " · 共 " .. #q.all .. " 节点" ..
-				(sdm and ("（" .. os.date("%H:%M", sdts) .. " 测，绿✔=可用）") or "") .. "</span>"
+				(sdm and ("（" .. os.date("%H:%M", sdts) .. " 测，绿✔=可用）") or (sdstale and "（绿标已过期，点「测速」重取）" or "")) .. "</span>"
 		end
 		local rows = {}
 		for _, d in ipairs(site_domains(i)) do
