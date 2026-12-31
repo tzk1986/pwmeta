@@ -29,7 +29,7 @@ curl -4 -s -m 8 -o /dev/null -w "http=%{http_code}\n" https://api.ip.sb/geoip 2>
 echo; echo "$B takeover rules (nat PREROUTING)"
 iptables -t nat -S PREROUTING 2>/dev/null | grep -E "7892|7874" | head -5
 iptables -S FORWARD 2>/dev/null | grep -c PWMBQ
-echo; echo "$B autostain rc.d links"
+echo; echo "$B autostart rc.d links"
 ls /etc/rc.d/ 2>/dev/null | grep -E "mihomo|pwmeta" || echo "(no links = autostart off)"
 echo; echo "$B log: pwmeta/mihomo (tail 15)"
 logread 2>/dev/null | grep -iE "pwmeta|mihomo" | tail -15 || echo "(logread empty)"
