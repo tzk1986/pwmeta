@@ -9,12 +9,17 @@
 .pwm .tw{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
 @media (max-width:640px){
 .pwm td,.pwm th{padding:3px 6px;font-size:13px}
-.pwm select{max-width:180px;font-size:13px}
+.pwm select{display:none}
+.pwm .msb{display:inline-block;max-width:56vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-size:13px;padding:3px 6px;margin:0}
 .pwm button{font-size:12px;padding:2px 8px}
 .pwm td code{word-break:break-all;white-space:normal}
 .pwm pre{font-size:11px}
 }
 #pwm-load{position:fixed;inset:0;background:rgba(240,240,240,.88);z-index:9999;display:flex;align-items:center;justify-content:center}
+.pwm .msb{display:none}
+#pwm-sheet{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:9998;display:flex;align-items:flex-end}
+#pwm-sheet .msl{width:100%;max-height:72vh;overflow:auto;background:#fff;border-radius:12px 12px 0 0;padding-bottom:env(safe-area-inset-bottom,0)}
+#pwm-sheet .msrow{padding:10px 14px;font-size:14px;border-bottom:1px solid #eee;white-space:pre-wrap;word-break:break-all}
 #pwm-load div{background:#fff;border:1px solid #bbb;border-radius:8px;padding:18px 28px;font-size:15px;box-shadow:0 2px 8px rgba(0,0,0,.15)}
 .spin{display:inline-block;width:14px;height:14px;margin-right:8px;border:3px solid #ddd;border-top-color:#4a90d9;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-2px}
 @keyframes sp{to{transform:rotate(360deg)}}
@@ -66,6 +71,11 @@ function psubadd(){
  if(!n.value.trim()||!u.value.trim()){ alert("名称和URL都要填"); return; }
  postact({op:"subadd",name:n.value.trim(),url:u.value.trim()});
 }
+function mselColor(tx){
+ if(tx.indexOf("✔")>=0)return "#0a7d28";
+ if(tx.indexOf("✘")>=0)return "#b00020";
+ return "#222";
+}
 (function(){
  var ts=document.querySelectorAll(".pwm table");
  for(var i=0;i<ts.length;i++){
@@ -75,6 +85,35 @@ function psubadd(){
    w.insertBefore(d,t);d.appendChild(t);
   }
  }
+ var sels=document.querySelectorAll(".pwm select");
+ for(var j=0;j<sels.length;j++)(function(s){
+  var btn=document.createElement("button");btn.type="button";btn.className="msb";
+  function sync(){var o=s.options[s.selectedIndex];btn.textContent=(o?o.textContent:"（空）")+" ▾";}
+  sync();
+  s.parentNode.insertBefore(btn,s);
+  s.addEventListener("change",sync);
+  btn.onclick=function(){
+   var old=document.getElementById("pwm-sheet");if(old)old.remove();
+   var ov=document.createElement("div");ov.id="pwm-sheet";
+   var list=document.createElement("div");list.className="msl";
+   var hd=document.createElement("div");hd.className="msrow";hd.style.fontWeight="bold";hd.style.color="#555";
+   hd.textContent="选择节点（点下方条目即选中，再按「切换/绑定」确认；点空白关闭）";
+   list.appendChild(hd);
+   for(var k=0;k<s.options.length;k++)(function(o,idx){
+    var tx=o.textContent||"";
+    var r=document.createElement("div");r.className="msrow";
+    r.style.color=mselColor(tx);
+    if(o.selected){r.style.background="#e2ecfa";r.style.fontWeight="bold";}
+    r.textContent=(o.selected?"● ":"○ ")+tx;
+    r.onclick=function(e){e.stopPropagation();s.selectedIndex=idx;s.dispatchEvent(new Event("change"));closeSheet();};
+    list.appendChild(r);
+   })(s.options[k],k);
+   ov.appendChild(list);
+   ov.onclick=closeSheet;
+   document.body.appendChild(ov);
+  };
+ })(sels[j]);
 })();
+function closeSheet(){var o=document.getElementById("pwm-sheet");if(o)o.remove();}
 </script>
 <%+footer%>
